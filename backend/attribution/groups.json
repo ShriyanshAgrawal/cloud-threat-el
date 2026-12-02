@@ -1,0 +1,133 @@
+{
+  "groups": [
+    {
+      "id": "APT29",
+      "aliases": ["Cozy Bear", "Midnight Blizzard", "NOBELIUM"],
+      "origin": "Russia",
+      "description": "Russian SVR-linked group known for stealthy cloud intrusions, credential theft via phishing, and long-term persistence in cloud environments.",
+      "techniques": [
+        "T1078", "T1078.004", "T1098", "T1098.001",
+        "T1550.001", "T1552.005",
+        "T1087.004", "T1580", "T1619",
+        "T1562.008", "T1562.001",
+        "T1136.003", "T1537",
+        "T1021.007", "T1059.009"
+      ]
+    },
+    {
+      "id": "APT28",
+      "aliases": ["Fancy Bear", "Forest Blizzard", "Sofacy"],
+      "origin": "Russia",
+      "description": "Russian GRU-affiliated group that abuses cloud services for phishing infrastructure, credential theft, and destructive operations.",
+      "techniques": [
+        "T1078", "T1078.004",
+        "T1098", "T1098.001",
+        "T1087.004", "T1580",
+        "T1562.007", "T1562.008",
+        "T1485", "T1486",
+        "T1119", "T1530",
+        "T1021.007", "T1136.003"
+      ]
+    },
+    {
+      "id": "Lazarus",
+      "aliases": ["HIDDEN COBRA", "Lazarus Group", "Diamond Sleet"],
+      "origin": "North Korea",
+      "description": "North Korean state-sponsored group that targets cloud environments for financial theft, cryptocurrency mining, and espionage.",
+      "techniques": [
+        "T1078", "T1078.004",
+        "T1098.001", "T1552.005",
+        "T1580", "T1619", "T1530",
+        "T1537", "T1496",
+        "T1562.008",
+        "T1087.004", "T1136.003",
+        "T1059.009", "T1485",
+        "T1021.007"
+      ]
+    },
+    {
+      "id": "FIN7",
+      "aliases": ["Carbanak", "Sangria Tempest"],
+      "origin": "Russia/Ukraine",
+      "description": "Financially motivated group that pivots into cloud environments after initial endpoint compromise to exfiltrate data and deploy ransomware.",
+      "techniques": [
+        "T1078", "T1078.004",
+        "T1098.001",
+        "T1530", "T1537", "T1619",
+        "T1580",
+        "T1562.007", "T1562.008",
+        "T1486",
+        "T1087.004",
+        "T1136.003",
+        "T1059.009",
+        "T1552.005"
+      ]
+    },
+    {
+      "id": "APT41",
+      "aliases": ["Double Dragon", "Winnti", "Brass Typhoon"],
+      "origin": "China",
+      "description": "Chinese state-sponsored and financially motivated group that blends espionage with cybercrime including cloud resource hijacking.",
+      "techniques": [
+        "T1078", "T1078.004",
+        "T1098", "T1098.001",
+        "T1580", "T1619",
+        "T1530", "T1537",
+        "T1562.001", "T1562.008",
+        "T1087.004", "T1136.003",
+        "T1059.009", "T1496",
+        "T1552.005", "T1021.007"
+      ]
+    },
+    {
+      "id": "Scattered Spider",
+      "aliases": ["Muddled Libra", "Oktapus", "UNC3944"],
+      "origin": "English-speaking cybercriminal",
+      "description": "Social-engineering-focused group that bypasses MFA via SIM swapping and help-desk impersonation to gain cloud admin access.",
+      "techniques": [
+        "T1078", "T1078.004",
+        "T1098.001", "T1098",
+        "T1621", "T1556.006",
+        "T1580", "T1619", "T1530",
+        "T1537",
+        "T1562.001", "T1562.008",
+        "T1087.004", "T1136.003",
+        "T1552.005"
+      ]
+    },
+    {
+      "id": "LAPSUS$",
+      "aliases": ["DEV-0537", "Strawberry Tempest"],
+      "origin": "English-speaking cybercriminal",
+      "description": "Extortion-focused group that uses stolen credentials and insider recruitment to gain privileged cloud access and exfiltrate source code.",
+      "techniques": [
+        "T1078", "T1078.004",
+        "T1098.001",
+        "T1530", "T1537", "T1619",
+        "T1580",
+        "T1562.008",
+        "T1136.003",
+        "T1087.004",
+        "T1552.005",
+        "T1485"
+      ]
+    },
+    {
+      "id": "TeamTNT",
+      "aliases": ["TeamTNT", "WatchDog"],
+      "origin": "Unknown",
+      "description": "Cloud-native threat group that targets exposed AWS credentials and container environments for cryptomining and credential harvesting.",
+      "techniques": [
+        "T1078.004", "T1552.005",
+        "T1496", "T1580",
+        "T1619", "T1530",
+        "T1098.001",
+        "T1562.008",
+        "T1059.009",
+        "T1087.004",
+        "T1136.003",
+        "T1021.007"
+      ]
+    }
+  ]
+}
