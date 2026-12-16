@@ -92,6 +92,7 @@ def test_load_prowler_legacy_and_ocsf(tmp_path):
         "service": "s3",
         "resource": "mscan-demo-a",
         "status": "FAIL",
+        "region": None,
     }
     assert load_prowler(p2)[0]["resource"] == "mscan-demo-b"
 
