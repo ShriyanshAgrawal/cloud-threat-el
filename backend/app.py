@@ -30,6 +30,9 @@ from backend.honeytoken.honeytoken import (
 )
 from backend.attribution.campaigns import build_campaigns, get_campaign
 
+# Register mscan blueprint
+from backend.mscan.api.app import bp as mscan_bp
+
 app = Flask(__name__)
 
 CORS(
@@ -43,6 +46,8 @@ CORS(
         }
     }
 )
+
+app.register_blueprint(mscan_bp)
 
 
 # ---------------------------------------------------------------------------
