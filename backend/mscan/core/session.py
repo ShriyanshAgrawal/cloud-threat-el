@@ -56,7 +56,18 @@ def get_client(
     }
     if settings.demo_backend == "moto":
         options["endpoint_url"] = settings.moto_endpoint_url
-    return client_session.client(service_name, **options)
+    client = client_session.client(service_name, **options)
+    if settings.demo_backend == "moto" and service_name == "s3control":
+        client.meta.events.register("before-sign.s3-control.*", _strip_account_host)
+    return client
+
+
+def _strip_account_host(request: Any, **_: Any) -> None:
+    """Moto-only: s3control puts the account id in the host name, which cannot
+    resolve against a loopback server. The id stays in the x-amz-account-id header."""
+    account = request.headers.get("x-amz-account-id")
+    if account:
+        request.url = request.url.replace(f"//{account}.", "//", 1)
 
 
 def get_scanner_session() -> boto3.Session:

@@ -10,6 +10,7 @@ from botocore.exceptions import ClientError
 from mscan.checks._base import cis
 from mscan.core.models import CheckResult, Exposure, Severity, Status
 from mscan.core.registry import CheckContext, check
+from mscan.core.session import get_client
 
 
 def _s3(ctx):
@@ -108,9 +109,9 @@ def _account_pab(ctx: CheckContext) -> Iterator[CheckResult]:
         account = ctx.session.client(
             "sts", region_name="us-east-1"
         ).get_caller_identity()["Account"]
-        cfg = ctx.session.client(
-            "s3control", region_name="us-east-1"
-        ).get_public_access_block(AccountId=account)["PublicAccessBlockConfiguration"]
+        cfg = get_client(ctx.session, "s3control", "us-east-1").get_public_access_block(
+            AccountId=account
+        )["PublicAccessBlockConfiguration"]
         all_on = all(
             [
                 cfg.get("BlockPublicAcls"),
