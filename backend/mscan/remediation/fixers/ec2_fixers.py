@@ -51,6 +51,7 @@ class SGRevokeOpenAdminPorts(BaseFixer):
 
     def plan_diff(self):
         rules = self._open_admin_rules()
+        self._planned_rules = rules  # lets to_terraform name the real ports
         return (
             {"open_admin_rules": rules},
             {"open_admin_rules": []},
@@ -88,9 +89,51 @@ class SGRevokeOpenAdminPorts(BaseFixer):
                 if exc.response["Error"]["Code"] != "InvalidPermission.Duplicate":
                     raise
 
+    def _admin_ports(self) -> list[int]:
+        """Admin ports covered by the open rules found at plan time (22 and 3389
+        when the plan has not been computed in this process)."""
+        rules = getattr(self, "_planned_rules", None)
+        if rules is None:
+            return sorted(_ADMIN_PORTS)
+        covered = {
+            port
+            for rule in rules
+            for port in _ADMIN_PORTS
+            if rule["FromPort"] <= port <= rule["ToPort"]
+        }
+        return sorted(covered) or sorted(_ADMIN_PORTS)
+
     def to_terraform(self):
-        return f'''# Remove 0.0.0.0/0 ingress rules for port 22/3389 from your
-# aws_security_group or aws_vpc_security_group_ingress_rule for "{self.resource_id}"'''
+        names = {22: "ssh", 3389: "rdp"}
+        blocks = [
+            'variable "admin_cidr" {\n'
+            '  description = "Trusted CIDR allowed to reach SSH/RDP, e.g. a VPN or '
+            'bastion range"\n'
+            "  type        = string\n"
+            "}\n"
+        ]
+        for port in self._admin_ports():
+            blocks.append(
+                f'resource "aws_vpc_security_group_ingress_rule" '
+                f'"{self.resource_id}-{names[port]}-restricted" {{\n'
+                f'  security_group_id = "{self.resource_id}"\n'
+                f'  description       = "{names[port].upper()} from trusted CIDR"\n'
+                f'  ip_protocol       = "tcp"\n'
+                f"  from_port         = {port}\n"
+                f"  to_port           = {port}\n"
+                f"  cidr_ipv4         = var.admin_cidr\n"
+                f"}}\n"
+            )
+        blocks.append(
+            "# mscan only REVOKES the open rule. Also delete it from your Terraform,\n"
+            "# or the next apply will re-open the port:\n"
+            "#   - an aws_vpc_security_group_ingress_rule with "
+            'cidr_ipv4 = "0.0.0.0/0" (or cidr_ipv6 = "::/0"), or\n'
+            '#   - an ingress block with cidr_blocks = ["0.0.0.0/0"] inside\n'
+            f'#     the aws_security_group for "{self.resource_id}".\n'
+            "# Ports covered: " + ", ".join(str(p) for p in self._admin_ports()) + "."
+        )
+        return "\n".join(blocks)
 
 
 class EBSEnableDefaultEncryption(BaseFixer):
