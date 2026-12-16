@@ -1,85 +1,92 @@
-"""
-Evaluation — precision, recall, F1 against ground_truth.json.
+"""Precision, recall and F1 of a scan against a seeded ground-truth file.
 
-Usage (from project root, after a scan):
-  python eval/evaluate.py --scan-id <id>
+    python -m eval.evaluate --scan-id <id> [--ground-truth FILE] [--out-dir DIR]
+
+Only resources listed in the ground truth are scored. A FAIL that was expected is a
+true positive; a FAIL on a resource expected to PASS is a false positive; an
+expected FAIL that was not reported is a false negative.
 """
+
 from __future__ import annotations
-import argparse, json, os, sys
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
 
-from dotenv import load_dotenv; load_dotenv()
+import argparse
+import json
+from pathlib import Path
 
+from mscan.core.config import settings
+from mscan.db.repo import get_findings
 
-def _load_ground_truth() -> list[dict]:
-    p = os.path.join(os.path.dirname(__file__), "..", "simulate", "ground_truth.json")
-    if not os.path.exists(p):
-        print("[WARN] ground_truth.json not found. Run: python -m simulate.seed_misconfigs --execute")
-        return []
-    with open(p) as f:
-        return json.load(f).get("resources", [])
+DEFAULT_GROUND_TRUTH = Path("simulate/ground_truth.json")
 
 
-def evaluate(scan_id: str) -> dict:
-    from mscan.db.repo import get_findings
-    findings = get_findings(scan_id)
-    ground_truth = _load_ground_truth()
+def evaluate(
+    scan_id: str,
+    ground_truth_path: Path = DEFAULT_GROUND_TRUTH,
+    out_dir: Path | None = None,
+) -> dict:
+    path = Path(ground_truth_path)
+    if not path.exists():
+        raise FileNotFoundError(
+            f"{path} not found. Seed first: python -m simulate.seed_misconfigs --execute"
+        )
+    truth = json.loads(path.read_text()).get("resources", [])
+    actual = {(f.resource_id, f.check_id): f.status for f in get_findings(scan_id)}
 
-    # Build lookup: resource_id+check_id → actual status
-    actual: dict[tuple, str] = {}
-    for f in findings:
-        actual[(f.resource_id, f.check_id)] = f.status
+    counts = {"tp": 0, "fp": 0, "fn": 0, "tn": 0}
+    per_check: dict[str, dict[str, int]] = {}
+    per_service: dict[str, dict[str, int]] = {}
+    missing: list[dict] = []
 
-    tp = fp = fn = tn = 0
-    per_check: dict[str, dict] = {}
+    for item in truth:
+        check_id = item["check_id"]
+        expected = item["expected_status"]
+        got = actual.get((item["resource_id"], check_id), "NOT_SCANNED")
+        if got == "NOT_SCANNED":
+            missing.append({"resource_id": item["resource_id"], "check_id": check_id})
+        if expected == "FAIL":
+            outcome = "tp" if got == "FAIL" else "fn"
+        else:
+            outcome = "fp" if got == "FAIL" else "tn"
+        counts[outcome] += 1
+        service = check_id.split(".")[0]
+        for bucket, key in ((per_check, check_id), (per_service, service)):
+            bucket.setdefault(key, {"tp": 0, "fp": 0, "fn": 0, "tn": 0})[outcome] += 1
 
-    for gt in ground_truth:
-        rid   = gt["resource_id"]
-        cid   = gt["check_id"]
-        exp   = gt["expected_status"]   # PASS or FAIL
-        got   = actual.get((rid, cid), "NOT_SCANNED")
-        key   = cid
-        per_check.setdefault(key, {"tp": 0, "fp": 0, "fn": 0, "tn": 0})
-
-        if exp == "FAIL" and got == "FAIL":
-            tp += 1; per_check[key]["tp"] += 1
-        elif exp == "PASS" and got == "FAIL":
-            fp += 1; per_check[key]["fp"] += 1
-        elif exp == "FAIL" and got != "FAIL":
-            fn += 1; per_check[key]["fn"] += 1
-        elif exp == "PASS" and got == "PASS":
-            tn += 1; per_check[key]["tn"] += 1
-
-    precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
-    recall    = tp / (tp + fn) if (tp + fn) > 0 else 0.0
-    f1        = 2 * precision * recall / (precision + recall) if (precision + recall) > 0 else 0.0
+    def rates(c: dict[str, int]) -> dict[str, float]:
+        p = c["tp"] / (c["tp"] + c["fp"]) if c["tp"] + c["fp"] else 0.0
+        r = c["tp"] / (c["tp"] + c["fn"]) if c["tp"] + c["fn"] else 0.0
+        f1 = 2 * p * r / (p + r) if p + r else 0.0
+        return {"precision": round(p, 4), "recall": round(r, 4), "f1": round(f1, 4)}
 
     result = {
-        "scan_id":   scan_id,
-        "tp": tp, "fp": fp, "fn": fn, "tn": tn,
-        "precision": round(precision, 4),
-        "recall":    round(recall, 4),
-        "f1":        round(f1, 4),
-        "per_check": per_check,
+        "scan_id": scan_id,
+        **counts,
+        **rates(counts),
+        "per_service": {k: {**v, **rates(v)} for k, v in per_service.items()},
+        "per_check": {k: {**v, **rates(v)} for k, v in per_check.items()},
+        "not_scanned": missing,
     }
-
-    out = os.path.join(os.path.dirname(__file__), "results", "metrics.json")
-    os.makedirs(os.path.dirname(out), exist_ok=True)
-    with open(out, "w") as f:
-        json.dump(result, f, indent=2)
-
-    print(f"\n  Precision: {precision:.2%}  Recall: {recall:.2%}  F1: {f1:.2%}")
-    print(f"  TP={tp} FP={fp} FN={fn} TN={tn}")
-    print(f"  Results written to {out}")
+    target = Path(out_dir or settings.results_dir)
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "metrics.json").write_text(json.dumps(result, indent=2))
     return result
 
 
-def main():
-    ap = argparse.ArgumentParser()
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--scan-id", required=True)
-    args = ap.parse_args()
-    evaluate(args.scan_id)
+    ap.add_argument("--ground-truth", type=Path, default=DEFAULT_GROUND_TRUTH)
+    ap.add_argument("--out-dir", type=Path, default=None)
+    args = ap.parse_args(argv)
+    r = evaluate(args.scan_id, args.ground_truth, args.out_dir)
+    print(
+        f"precision {r['precision']:.0%}  recall {r['recall']:.0%}  f1 {r['f1']:.0%}"
+        f"  (TP={r['tp']} FP={r['fp']} FN={r['fn']} TN={r['tn']})"
+    )
+    if r["not_scanned"]:
+        print(f"warning: {len(r['not_scanned'])} expected resource(s) were not scanned")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

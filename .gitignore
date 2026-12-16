@@ -22,3 +22,10 @@ reports/output/
 .coverage
 htmlcov/
 snapshots/
+
+# Prowler reports contain account ids and ARNs
+eval/prowler_output/*
+!eval/prowler_output/.gitkeep
+
+# demo run output
+demo/.run/
