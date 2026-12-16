@@ -201,24 +201,34 @@ def create_plans():
 
 @bp.route("/remediation/plans")
 def list_plans():
+    from mscan.db.repo import get_result_by_id
     from mscan.db.repo import list_plans as _lp
 
-    return jsonify(
-        {
-            "plans": [
-                {
-                    "id": r.id,
-                    "fixer_id": r.fixer_id,
-                    "risk_tier": r.risk_tier,
-                    "state": r.state,
-                    "created_at": str(r.created_at),
-                    "terraform_patch": r.terraform_patch,
-                }
-                for r in _lp()
-            ],
-            "status": "success",
+    def _plan_json(r):
+        finding = get_result_by_id(r.finding_id)
+        diff = r.diff or {}
+        return {
+            "id": r.id,
+            "finding_id": r.finding_id,
+            "check_id": finding.check_id if finding else None,
+            "resource_id": finding.resource_id if finding else None,
+            "title": finding.title if finding else None,
+            "fixer_id": r.fixer_id,
+            "risk_tier": r.risk_tier,
+            "state": r.state,
+            "created_at": str(r.created_at),
+            "created_by": r.created_by,
+            "approved_by": r.approved_by,
+            "approved_at": str(r.approved_at) if r.approved_at else None,
+            "executed_at": str(r.executed_at) if r.executed_at else None,
+            "verified_at": str(r.verified_at) if r.verified_at else None,
+            "diff": {"before": diff.get("before"), "after": diff.get("after")},
+            "blast_radius": r.blast_radius or [],
+            "snapshot_ref": r.snapshot_ref,
+            "terraform_patch": r.terraform_patch,
         }
-    )
+
+    return jsonify({"plans": [_plan_json(r) for r in _lp()], "status": "success"})
 
 
 @bp.route("/remediation/<plan_id>/approve", methods=["POST"])
@@ -378,12 +388,49 @@ def report_pdf(scan_id: str):
 @bp.route("/evaluation/latest")
 def evaluation():
     import json
-    import os
+    from pathlib import Path
 
-    p = os.path.join("eval", "results", "metrics.json")
-    if not os.path.exists(p):
+    from mscan.core.config import settings
+
+    results = Path(settings.results_dir)
+
+    def _load(name: str):
+        path = results / name
+        return json.loads(path.read_text()) if path.exists() else None
+
+    metrics = _load("metrics.json")
+    benchmark = _load("benchmark.json")
+    prowler = _load("prowler_comparison.json")
+    if not (metrics or benchmark or prowler):
         return jsonify(
             {"error": "No evaluation results yet. Run eval/evaluate.py"}
         ), 404
-    with open(p) as f:
-        return jsonify({**json.load(f), "status": "success"})
+    # Metrics stay at the top level for backwards compatibility.
+    return jsonify(
+        {
+            **(metrics or {}),
+            "benchmark": benchmark,
+            "prowler": prowler,
+            "status": "success",
+        }
+    )
+
+
+@bp.before_request
+def _serve_fixtures():
+    """Last-resort demo mode: answer GET requests from recorded fixtures.
+
+    Enabled by setting FIXTURE_DIR. Used when neither AWS nor moto is available.
+    """
+    import json
+    from pathlib import Path
+
+    from mscan.core.config import settings
+
+    if not settings.fixture_dir or request.method != "GET":
+        return None
+    path = Path(settings.fixture_dir) / "api.json"
+    recorded = json.loads(path.read_text()) if path.exists() else {}
+    if request.path in recorded:
+        return jsonify(recorded[request.path])
+    return jsonify({"error": "not in fixtures", "status": "failed"}), 404

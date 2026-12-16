@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     db_url: str = "sqlite:///mscan.db"
     demo_backend: Literal["aws", "moto"] = "aws"
     moto_endpoint_url: str = "http://127.0.0.1:5001"
+    results_dir: str = "eval/results"
+    fixture_dir: str | None = None
 
     @field_validator("moto_endpoint_url")
     @classmethod
