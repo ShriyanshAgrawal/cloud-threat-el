@@ -2,9 +2,13 @@
 
     python -m eval.evaluate --scan-id <id> [--ground-truth FILE] [--out-dir DIR]
 
-Only resources listed in the ground truth are scored. A FAIL that was expected is a
-true positive; a FAIL on a resource expected to PASS is a false positive; an
-expected FAIL that was not reported is a false negative.
+Only cases listed in the ground truth are scored, each with an expected status of
+FAIL, PASS or NA. A reported FAIL that was expected is a true positive; a FAIL where
+none was expected is a false positive; an expected FAIL that was not reported is a
+false negative. A PASS (or NA where NA was expected) counts as a true negative. An
+expected PASS that came back ERROR, NA or unscanned is excluded from the counts
+and shown as a mismatch. Cases marked source=synthetic run the real check against
+a crafted credential report (see eval/synthetic.py).
 """
 
 from __future__ import annotations
@@ -19,6 +23,22 @@ from mscan.db.repo import get_findings
 DEFAULT_GROUND_TRUTH = Path("simulate/ground_truth.json")
 
 
+def _outcome(expected: str, got: str) -> str | None:
+    """Classify one case, or None when the scan gave no usable answer.
+
+    Expected FAIL not reported as FAIL is a miss (FN), including ERROR/unscanned.
+    Expected PASS counts as TN only if the scan said PASS. Expected NA counts as TN
+    if the scan said NA or PASS (anything but a FAIL); the exact disagreement is
+    listed under ``mismatches``.
+    """
+    if expected == "FAIL":
+        return "tp" if got == "FAIL" else "fn"
+    if got == "FAIL":
+        return "fp"
+    if got == "PASS" or (expected == "NA" and got == "NA"):
+        return "tn"
+    return None
+
 def evaluate(
     scan_id: str,
     ground_truth_path: Path = DEFAULT_GROUND_TRUTH,
@@ -31,32 +51,59 @@ def evaluate(
         )
     truth = json.loads(path.read_text()).get("resources", [])
     actual = {(f.resource_id, f.check_id): f.status for f in get_findings(scan_id)}
+    synthetic = None  # computed only if the ground truth has synthetic entries
 
-    counts = {"tp": 0, "fp": 0, "fn": 0, "tn": 0}
+    zero = {"tp": 0, "fp": 0, "fn": 0, "tn": 0}
+    counts = dict(zero)
     per_check: dict[str, dict[str, int]] = {}
     per_service: dict[str, dict[str, int]] = {}
+    per_category: dict[str, dict[str, int]] = {}
+    per_source: dict[str, dict[str, int]] = {}
+    cases: list[dict] = []
     missing: list[dict] = []
 
     for item in truth:
         check_id = item["check_id"]
         expected = item["expected_status"]
-        got = actual.get((item["resource_id"], check_id), "NOT_SCANNED")
+        source = item.get("source", "seeded")
+        key = (item["resource_id"], check_id)
+        if source == "synthetic":
+            if synthetic is None:
+                from eval.synthetic import run as run_synthetic
+
+                synthetic = run_synthetic()
+            got = synthetic.get(key, "NOT_SCANNED")
+        else:
+            got = actual.get(key, "NOT_SCANNED")
         if got == "NOT_SCANNED":
             missing.append({"resource_id": item["resource_id"], "check_id": check_id})
-        if expected == "FAIL":
-            outcome = "tp" if got == "FAIL" else "fn"
-        elif got == "FAIL":
-            outcome = "fp"
-        elif got == "PASS":
-            outcome = "tn"
-        else:
-            # Expected PASS but the scan gave no answer (ERROR/NA/not scanned):
-            # not evidence of a correct negative, so leave it out of the counts.
+
+        outcome = _outcome(expected, got)
+        cases.append(
+            {
+                "name": item.get("name", item["resource_id"]),
+                "resource_id": item["resource_id"],
+                "check_id": check_id,
+                "category": item.get("category", "unspecified"),
+                "source": source,
+                "expected": expected,
+                "got": got,
+                "outcome": outcome or "excluded",
+            }
+        )
+        if outcome is None:
+            # No usable answer (ERROR/NA/not scanned) for an expected PASS or NA:
+            # not evidence of a correct negative, so it stays out of the counts.
             continue
         counts[outcome] += 1
         service = check_id.split(".")[0]
-        for bucket, key in ((per_check, check_id), (per_service, service)):
-            bucket.setdefault(key, {"tp": 0, "fp": 0, "fn": 0, "tn": 0})[outcome] += 1
+        for bucket, name in (
+            (per_check, check_id),
+            (per_service, service),
+            (per_category, item.get("category", "unspecified")),
+            (per_source, source),
+        ):
+            bucket.setdefault(name, dict(zero))[outcome] += 1
 
     def rates(c: dict[str, int]) -> dict[str, float]:
         p = c["tp"] / (c["tp"] + c["fp"]) if c["tp"] + c["fp"] else 0.0
@@ -64,12 +111,21 @@ def evaluate(
         f1 = 2 * p * r / (p + r) if p + r else 0.0
         return {"precision": round(p, 4), "recall": round(r, 4), "f1": round(f1, 4)}
 
+    def table(buckets: dict[str, dict[str, int]]) -> dict[str, dict]:
+        return {k: {**v, **rates(v)} for k, v in buckets.items()}
+
     result = {
         "scan_id": scan_id,
         **counts,
         **rates(counts),
-        "per_service": {k: {**v, **rates(v)} for k, v in per_service.items()},
-        "per_check": {k: {**v, **rates(v)} for k, v in per_check.items()},
+        "per_service": table(per_service),
+        "per_check": table(per_check),
+        "per_category": table(per_category),
+        "per_source": table(per_source),
+        "cases": cases,
+        "mismatches": [
+            c for c in cases if c["got"] != c["expected"]
+        ],
         "not_scanned": missing,
     }
     target = Path(out_dir or settings.results_dir)
@@ -89,6 +145,16 @@ def main(argv: list[str] | None = None) -> int:
         f"precision {r['precision']:.0%}  recall {r['recall']:.0%}  f1 {r['f1']:.0%}"
         f"  (TP={r['tp']} FP={r['fp']} FN={r['fn']} TN={r['tn']})"
     )
+    for name, c in sorted(r["per_category"].items()):
+        print(
+            f"  {name:<10} TP={c['tp']} FP={c['fp']} FN={c['fn']} TN={c['tn']}"
+            f"  precision {c['precision']:.0%}  recall {c['recall']:.0%}"
+        )
+    for case in r["mismatches"]:
+        print(
+            f"  mismatch: {case['check_id']} on {case['resource_id']}: "
+            f"expected {case['expected']}, got {case['got']}"
+        )
     if r["not_scanned"]:
         print(f"warning: {len(r['not_scanned'])} expected resource(s) were not scanned")
     return 0

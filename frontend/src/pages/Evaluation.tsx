@@ -62,6 +62,29 @@ export default function Evaluation() {
             )}
             {data.per_service && <CountsTable title="Per service" rows={data.per_service} />}
             {data.per_check && <CountsTable title="Per check" rows={data.per_check} />}
+            {data.per_category && (
+                <CountsTable title="Per case type (misconfig, near_miss, decoy, compliant)"
+                             rows={data.per_category} />
+            )}
+            {data.per_source && <CountsTable title="Seeded vs synthetic" rows={data.per_source} />}
+            {data.cases && (
+                <div className="table-wrapper">
+                    <h3 style={{ padding: "8px 16px 0" }}>
+                        Cases ({data.mismatches?.length ?? 0} where the result differs from the expectation;
+                        ERROR and unscanned are excluded from TN)
+                    </h3>
+                    <div className="table-scroll"><table>
+                        <thead><tr><th>Type</th><th>Source</th><th>Check</th><th>Resource</th>
+                            <th>Expected</th><th>Got</th><th>Counted as</th></tr></thead>
+                        <tbody>{data.cases.map((c, i) => (
+                            <tr key={i} style={c.got !== c.expected ? { background: "rgba(255,80,80,0.12)" } : undefined}>
+                                <td>{c.category}</td><td>{c.source}</td><td>{c.check_id}</td>
+                                <td className="cell-mono">{c.resource_id}</td>
+                                <td>{c.expected}</td><td>{c.got}</td><td>{c.outcome}</td></tr>))}
+                        </tbody>
+                    </table></div>
+                </div>
+            )}
 
             {bench && (
                 <>

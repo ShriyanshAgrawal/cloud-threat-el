@@ -214,6 +214,13 @@ def run(args: argparse.Namespace) -> None:
     for key in ("precision", "recall", "f1", "tp", "fp", "fn", "tn"):
         if key in metrics:
             demo.say(f"{key}: {metrics[key]}")
+    for name, c in sorted(metrics.get("per_category", {}).items()):
+        demo.say(f"  {name:<10} TP={c['tp']} FP={c['fp']} FN={c['fn']} TN={c['tn']}")
+    for case in metrics.get("mismatches", []):
+        demo.say(
+            f"  MISMATCH {case['check_id']} {case['resource_id']}: "
+            f"expected {case['expected']}, got {case['got']}"
+        )
     benchmark.main(["--runs", "2", "--out-dir", str(RUN_DIR / "results")])
     report = builder.generate_report(scan2.scan_id, "html")
     demo.say(f"Report: {report}")

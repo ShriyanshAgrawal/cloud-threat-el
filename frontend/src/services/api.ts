@@ -508,10 +508,19 @@ export interface ConfusionCounts {
     precision: number | null; recall: number | null; f1: number | null;
 }
 
+export interface EvaluationCase {
+    name: string; resource_id: string; check_id: string; category: string;
+    source: string; expected: string; got: string; outcome: string;
+}
+
 export interface EvaluationReport extends ConfusionCounts {
     scan_id: string;
     per_service: Record<string, ConfusionCounts>;
     per_check: Record<string, ConfusionCounts>;
+    per_category?: Record<string, ConfusionCounts>;
+    per_source?: Record<string, ConfusionCounts>;
+    cases?: EvaluationCase[];
+    mismatches?: EvaluationCase[];
     not_scanned?: unknown[];
     benchmark?: {
         backend: string;

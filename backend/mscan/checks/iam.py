@@ -217,6 +217,41 @@ def _unused(ctx: CheckContext) -> Iterator[CheckResult]:
         last = row.get("password_last_used", "N/A")
         age = _age(last)
         stale = age is not None and age > _UNUSED_DAYS
+        # Access keys count too. A key that was never used is aged from creation.
+        for key_num in ("1", "2"):
+            if row.get(f"access_key_{key_num}_active", "false").lower() != "true":
+                continue
+            used = row.get(f"access_key_{key_num}_last_used_date", "N/A")
+            key_age = _age(used)
+            if key_age is None:
+                key_age = _age(row.get(f"access_key_{key_num}_last_rotated", "N/A"))
+            if key_age is None:
+                continue
+            key_stale = key_age > _UNUSED_DAYS
+            yield CheckResult(
+                check_id="iam.unused_credentials",
+                service="iam",
+                region="global",
+                resource_id=f"{row['user']}/key{key_num}",
+                status=Status.FAIL if key_stale else Status.PASS,
+                severity=Severity.MEDIUM,
+                cis_control=c,
+                cis_section=sec,
+                title=f"IAM unused credentials (access key {key_num})",
+                evidence={
+                    "user": row["user"],
+                    "days_since_use": key_age,
+                    "never_used": _age(used) is None,
+                },
+                explanation=(
+                    f"Access key {key_num} unused for {key_age} days."
+                    if key_stale
+                    else ""
+                ),
+                remediation_text=(
+                    "Disable or delete credentials unused for more than 45 days."
+                ),
+            )
         if row.get("password_enabled", "false").lower() == "true":
             yield CheckResult(
                 check_id="iam.unused_credentials",
