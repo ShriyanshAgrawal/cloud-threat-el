@@ -15,3 +15,11 @@ class ApprovalError(RemediationError):
 
 class SafetyError(RemediationError):
     """Safety pre-condition not met (prefix, protected, ignore tag, tier 3)."""
+
+
+class RemediatorCredentialError(RemediationError):
+    """The remediator role could not be assumed (config, MFA or STS failure)."""
+
+
+class MfaRequiredError(RemediatorCredentialError):
+    """No valid remediator session: a (new) MFA code is needed."""

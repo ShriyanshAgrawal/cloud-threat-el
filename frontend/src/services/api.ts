@@ -142,5 +142,13 @@ export const getDrift = async () =>
 export const getHealth = async () =>
     (await API.get("/api/health")).data as { status: string; mode: "moto" | "aws" | "fixtures" };
 
-export default API;
+export interface RemediatorStatus {
+    required: boolean; active: boolean; expires_at: string | null;
+    role_configured?: boolean; mfa_configured?: boolean;
+}
+export const getRemediatorSession = async () =>
+    (await API.get("/api/remediator/session")).data as RemediatorStatus;
+export const startRemediatorSession = async (token_code: string) =>
+    (await API.post("/api/remediator/session", { token_code })).data as RemediatorStatus;
 
+export default API;

@@ -2,10 +2,10 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "AllowOperatorToAssume",
+      "Sid": "AllowScannerUserWithMfa",
       "Effect": "Allow",
       "Principal": {
-        "AWS": "arn:aws:iam::<ACCOUNT_ID>:user/<OPERATOR_USER_OR_ROLE>"
+        "AWS": "arn:aws:iam::<ACCOUNT_ID>:user/<SCANNER_USER>"
       },
       "Action": "sts:AssumeRole",
       "Condition": {

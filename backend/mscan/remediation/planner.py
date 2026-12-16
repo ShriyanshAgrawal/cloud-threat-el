@@ -68,6 +68,12 @@ def create_plan(
 
     assert_not_ignored(finding, "plan", created_by)
 
+    # The dry run reads the resource through the remediator role. Check those
+    # credentials first: a fixer must never compute a diff from a failed read.
+    from mscan.remediation.fixers import _base as fixer_base
+
+    fixer_base.get_remediator_session()
+
     risk_tier = FIXER_TIERS.get(fixer_id, 3)
 
     # Load the fixer to compute the dry-run diff

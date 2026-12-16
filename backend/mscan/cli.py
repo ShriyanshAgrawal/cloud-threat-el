@@ -48,11 +48,36 @@ def scan(
         console.print(f"Results written to [green]{output}[/green]")
 
 
+def _ensure_remediator(actor: str) -> None:
+    """On AWS, ask for an MFA code (hidden input) and assume the remediator role.
+
+    Does nothing in moto mode or when a session is already active. Exits with a
+    clear message on failure; never falls back to the scanner identity.
+    """
+    import getpass
+
+    from mscan.core.errors import RemediatorCredentialError
+    from mscan.core.session import remediator_status, start_remediator_session
+
+    if not remediator_status()["required"] or remediator_status()["active"]:
+        return
+    try:
+        code = getpass.getpass("MFA code for the remediator role (6 digits): ")
+        expires = start_remediator_session(code, actor=actor)
+    except RemediatorCredentialError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1) from None
+    console.print(
+        f"[green]Remediator session active until {expires:%H:%M} UTC.[/green]"
+    )
+
+
 @app.command()
 def plan(finding_id: str, by: str = "analyst") -> None:
     """Create a remediation plan for a finding ID."""
     from mscan.remediation.planner import create_plan
 
+    _ensure_remediator(by)
     p = create_plan(finding_id, created_by=by)
     console.print(
         f"[green]Plan {p.id} created[/green] | tier={p.risk_tier} | state={p.state}"
@@ -85,6 +110,7 @@ def execute(
     """Execute an approved remediation plan."""
     from mscan.remediation.executor import execute_plan
 
+    _ensure_remediator(actor)
     p = execute_plan(plan_id, actor=actor, force=force)
     console.print(f"[green]Plan {plan_id} state: {p.state}[/green]")
 
@@ -104,6 +130,7 @@ def rollback(plan_id: str, actor: str = "analyst") -> None:
     """Roll back an executed plan."""
     from mscan.remediation.executor import rollback_plan
 
+    _ensure_remediator(actor)
     rollback_plan(plan_id, actor=actor)
     console.print(f"[yellow]Plan {plan_id} rolled back.[/yellow]")
 

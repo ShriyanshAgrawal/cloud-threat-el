@@ -10,18 +10,28 @@ Enforces ALL five safety conditions before touching AWS:
 
 All changes use the remediator session. The only read it makes itself is the
 mscan:ignore tag lookup (tag_guard), which uses the read-only scanner session.
+On AWS the remediator session needs an MFA code (core/session.py); without valid
+credentials execution and rollback stop before touching anything.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from botocore.exceptions import ClientError
+
 from mscan.audit.hashchain import append_audit
 from mscan.core.config import settings
-from mscan.core.errors import RemediationError, SafetyError
+from mscan.core.errors import (
+    RemediationError,
+    RemediatorCredentialError,
+    SafetyError,
+)
+from mscan.core.session import end_remediator_session
 from mscan.db.models import RemediationPlanRow
 from mscan.db.repo import get_plan, get_result_by_id, save_plan
 from mscan.remediation.approvals import assert_approved
+from mscan.remediation.fixers import _base as fixer_base
 from mscan.remediation.planner import _load_fixer
 from mscan.remediation.snapshot import save_snapshot
 from mscan.remediation.tag_guard import assert_not_ignored
@@ -77,6 +87,31 @@ def _check_safety(plan: RemediationPlanRow, finding, force: bool = False) -> Non
         )
 
 
+_EXPIRED_CODES = {"ExpiredToken", "ExpiredTokenException", "RequestExpired"}
+
+
+def _credentials_expired(exc: Exception) -> bool:
+    return (
+        isinstance(exc, ClientError)
+        and exc.response.get("Error", {}).get("Code") in _EXPIRED_CODES
+    )
+
+
+def _require_remediator_session(plan_id: str, action: str, actor: str) -> None:
+    """Refuse to continue without valid remediator credentials (no fallback)."""
+    try:
+        fixer_base.get_remediator_session()
+    except RemediatorCredentialError as exc:
+        append_audit(
+            "RemediationPlan",
+            plan_id,
+            "BLOCKED_NO_CREDENTIALS",
+            actor,
+            {"action": action, "reason": str(exc)},
+        )
+        raise
+
+
 def execute_plan(
     plan_id: str, actor: str = "mscan", force: bool = False
 ) -> RemediationPlanRow:
@@ -99,6 +134,8 @@ def execute_plan(
     _check_safety(plan, finding, force=force)
     # Live tag check. Applies even with force: the override covers the name prefix only.
     assert_not_ignored(finding, "execute", actor)
+    # Valid remediator credentials before anything is snapshotted or changed.
+    _require_remediator_session(plan_id, "execute", actor)
 
     fixer = _load_fixer(plan.fixer_id, finding)
 
@@ -127,6 +164,8 @@ def execute_plan(
     try:
         fixer.apply()
     except Exception as exc:
+        if _credentials_expired(exc):
+            end_remediator_session()  # force a new MFA code; no further calls
         plan.state = "FAILED"
         save_plan(plan)
         append_audit(
@@ -162,6 +201,8 @@ def rollback_plan(
         raise RemediationError(f"Plan {plan_id} has no snapshot; cannot roll back")
 
     finding = get_result_by_id(plan.finding_id)
+    # Rollback changes AWS too, so it needs the same remediator credentials.
+    _require_remediator_session(plan_id, "rollback", actor)
     fixer = _load_fixer(plan.fixer_id, finding)
 
     from mscan.remediation.snapshot import load_snapshot

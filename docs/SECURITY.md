@@ -6,8 +6,7 @@
 - Do not use root credentials. Use SSO or a profile with MFA, and keep keys out of the
   repository. `.env`, `snapshots/`, `mscan.db`, `reports/scan_*`, Prowler output and
   `simulate/ground_truth.json` are git-ignored because they hold account data.
-- Create the two identities described in the README. The remediator role requires MFA to
-  assume and is capped by `iam/permission_boundary.json`.
+- Create the two identities described in the README. The remediator role can only be assumed by the scanner user with MFA (STS AssumeRole with SerialNumber and TokenCode) and is capped by `iam/permission_boundary.json`. Temporary credentials live in memory only, are not used within 5 minutes of expiry, and are never replaced by the scanner identity.
 - Run `mscan seed` as a dry run first. Seeding and cleanup use your own credentials, not
   the scanner or remediator.
 

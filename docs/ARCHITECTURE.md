@@ -25,7 +25,7 @@ Code is under `backend/mscan/`. `simulate/` seeds demo resources, `eval/` scores
 - **Scanner session** (`get_scanner_session`): read-only. Used by checks, the verifier,
   the drift poller and the tag guard.
 - **Remediator session** (`get_remediator_session`): assumes `REMEDIATOR_ROLE_ARN`
-  for one hour. Used only by fixers. Scanner code never imports it.
+  with MFA (`MFA_SERIAL_NUMBER` + a 6-digit code from the operator) and caches the temporary credentials in memory until 5 minutes before expiry. Used only by planning, fixers and rollback. Scanner code never imports it.
 - All clients are built through `core/session.py`. In moto mode it points every client at
   a loopback endpoint and uses dummy credentials.
 

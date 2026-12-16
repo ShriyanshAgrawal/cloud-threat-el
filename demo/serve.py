@@ -1,6 +1,6 @@
 """Live local demo backend: moto + seeded resources + the real Flask API.
 
-    python demo/serve.py [--api-port 5000] [--moto-port 5001] [--no-seed]
+    python demo/serve.py [--api-port 5000] [--moto-port 5002] [--no-seed]
 
 Starts a local moto server, seeds the demo resources, runs a first scan and the
 evaluation, then serves the API on http://127.0.0.1:5000. The dashboard
@@ -57,7 +57,7 @@ def prepare(seed: bool) -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--api-port", type=int, default=5000)
-    ap.add_argument("--moto-port", type=int, default=5001)
+    ap.add_argument("--moto-port", type=int, default=5002)
     ap.add_argument("--no-seed", action="store_true", help="Start empty.")
     args = ap.parse_args(argv)
 
@@ -69,6 +69,9 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 1
 
+    # Own folder and moto port, so the scripted demo (run_demo.py, demo/.run, port
+    # 5001) can run at the same time without wiping this one.
+    rd.RUN_DIR = rd.ROOT / "demo" / ".run-live"
     if rd.RUN_DIR.exists():
         shutil.rmtree(rd.RUN_DIR)
     rd.RUN_DIR.mkdir(parents=True)

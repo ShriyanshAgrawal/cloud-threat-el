@@ -8,6 +8,7 @@ import {
     type PostureFinding, type PostureScore, type RemediationPlan,
 } from "../services/api";
 import PlanDetail from "../components/PlanDetail";
+import RemediatorSession from "../components/RemediatorSession";
 
 type Tab = "overview" | "findings" | "remediation";
 
@@ -24,6 +25,7 @@ export default function Posture() {
     const [plans, setPlans] = useState<RemediationPlan[]>([]);
     const [statusFilter, setStatusFilter] = useState("FAIL");
     const [selectedPlan, setSelectedPlan] = useState("");
+    const [mfaKey, setMfaKey] = useState(0);
     const [busy, setBusy] = useState(false);
     const [msg, setMsg] = useState<{ t: string; ok: boolean } | null>(null);
 
@@ -68,6 +70,7 @@ export default function Posture() {
             setMsg({ t: `${action} succeeded`, ok: true });
         } catch (e: any) {
             setMsg({ t: e?.response?.data?.error ?? `${action} failed`, ok: false });
+            if (e?.response?.data?.status === "mfa_required") { setTab("remediation"); setMfaKey(k => k + 1); }
         }
         await load();
     };
@@ -77,6 +80,7 @@ export default function Posture() {
             const r = await createPlans([id]);
             if (r.errors?.length) {
                 setMsg({ t: r.errors[0].error, ok: false });
+                if (r.errors[0].code === "mfa_required") { setTab("remediation"); setMfaKey(k => k + 1); }
             } else {
                 setMsg({ t: "Plan created. Review the dry-run diff, then approve.", ok: true });
                 setSelectedPlan(r.plans[0].id);
@@ -160,6 +164,7 @@ export default function Posture() {
                     </table></div>
                 </div>)}
 
+            {tab === "remediation" && <RemediatorSession refreshKey={mfaKey} />}
             {tab === "remediation" && (
                 <div className="table-wrapper"><div className="table-scroll"><table>
                     <thead><tr><th>Resource</th><th>Fixer</th><th>Tier</th><th>State</th><th>Actions</th></tr></thead>

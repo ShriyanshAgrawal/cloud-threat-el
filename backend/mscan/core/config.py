@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     allowed_resource_prefixes: str = "mscan-demo-"
     protected_resources: str = ""
     remediator_role_arn: str | None = None
+    mfa_serial_number: str | None = None  # MFA device ARN of the AWS_PROFILE user
+    remediator_session_seconds: int = 3600  # must not exceed the role's max session
     db_url: str = "sqlite:///mscan.db"
     demo_backend: Literal["aws", "moto"] = "aws"
     moto_endpoint_url: str = "http://127.0.0.1:5001"
@@ -42,6 +44,14 @@ class Settings(BaseSettings):
         if host not in {"127.0.0.1", "localhost", "::1"}:
             raise ValueError("MOTO_ENDPOINT_URL must point at localhost (127.0.0.1)")
         return value.strip().rstrip("/")
+
+    @field_validator("remediator_session_seconds")
+    @classmethod
+    def validate_session_seconds(cls, value: int) -> int:
+        """STS accepts 900 seconds to 12 hours for AssumeRole."""
+        if not 900 <= value <= 43200:
+            raise ValueError("REMEDIATOR_SESSION_SECONDS must be 900-43200")
+        return value
 
     @field_validator("regions")
     @classmethod

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from flask import Blueprint, jsonify, request, send_file
 
+from mscan.core.errors import RemediatorCredentialError
+
 bp = Blueprint("mscan", __name__, url_prefix="/api")
 
 
@@ -198,6 +200,10 @@ def create_plans():
                     "blast_radius": p.blast_radius,
                 }
             )
+        except RemediatorCredentialError as exc:
+            errors.append(
+                {"finding_id": fid, "error": str(exc), "code": "mfa_required"}
+            )
         except Exception as exc:
             errors.append({"finding_id": fid, "error": str(exc)})
     return jsonify({"plans": plans, "errors": errors, "status": "success"})
@@ -278,6 +284,8 @@ def execute(plan_id: str):
     try:
         p = execute_plan(plan_id, actor=data.get("actor", "analyst"), force=force)
         return jsonify({"plan_id": plan_id, "state": p.state, "status": "success"})
+    except RemediatorCredentialError as exc:
+        return jsonify({"error": str(exc), "status": "mfa_required"}), 401
     except (ApprovalError, SafetyError) as exc:
         return jsonify({"error": str(exc), "status": "refused"}), 403
     except Exception as exc:
@@ -295,9 +303,46 @@ def rollback(plan_id: str):
             actor=data.get("actor", "analyst"),
             reason=data.get("reason", "manual rollback"),
         )
+    except RemediatorCredentialError as exc:
+        return jsonify({"error": str(exc), "status": "mfa_required"}), 401
     except Exception as exc:
         return jsonify({"error": str(exc), "status": "failed"}), 400
     return jsonify({"plan_id": plan_id, "state": p.state, "status": "success"})
+
+
+@bp.route("/remediator/session")
+def remediator_session_status():
+    """Is an MFA-backed remediator session needed and active? No secrets returned."""
+    from mscan.core.session import remediator_status
+
+    return jsonify({**remediator_status(), "status": "success"})
+
+
+@bp.route("/remediator/session", methods=["POST"])
+def remediator_session_start():
+    """Assume the remediator role with a 6-digit MFA code from the operator.
+
+    The code is used for this one STS call and is not stored or logged. The API only
+    listens on 127.0.0.1.
+    """
+    from mscan.core.session import remediator_status, start_remediator_session
+
+    data = request.get_json(silent=True) or {}
+    try:
+        start_remediator_session(
+            str(data.get("token_code", "")), actor=str(data.get("actor", "analyst"))
+        )
+    except RemediatorCredentialError as exc:
+        return jsonify({"error": str(exc), "status": "failed"}), 401
+    return jsonify({**remediator_status(), "status": "success"})
+
+
+@bp.route("/remediator/session", methods=["DELETE"])
+def remediator_session_end():
+    from mscan.core.session import end_remediator_session, remediator_status
+
+    end_remediator_session()
+    return jsonify({**remediator_status(), "status": "success"})
 
 
 @bp.route("/remediation/<plan_id>/verify", methods=["POST"])

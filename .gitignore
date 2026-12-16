@@ -28,7 +28,7 @@ eval/prowler_output/*
 !eval/prowler_output/.gitkeep
 
 # demo run output
-demo/.run/
+demo/.run*/
 
 mscan.db
 reports/scan_*

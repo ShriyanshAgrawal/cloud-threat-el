@@ -27,6 +27,8 @@ Settings come from environment variables or a `.env` file (copy `.env.example`).
 | `AWS_PROFILE` | none | Profile for the read-only scanner identity |
 | `REGIONS` | `all` | `all` or a comma list, e.g. `us-east-1,ap-south-1` |
 | `REMEDIATOR_ROLE_ARN` | none | Role assumed for fixes. Required to remediate real AWS |
+| `MFA_SERIAL_NUMBER` | none | MFA device ARN of the `AWS_PROFILE` user. Required to remediate real AWS |
+| `REMEDIATOR_SESSION_SECONDS` | `3600` | Lifetime of the MFA-backed remediator credentials |
 | `ALLOWED_RESOURCE_PREFIXES` | `mscan-demo-` | Only resources whose name starts with one of these are changed |
 | `PROTECTED_RESOURCES` | empty | Comma list of ids or names that are never changed |
 | `DB_URL` | `sqlite:///mscan.db` | SQLAlchemy URL. Only SQLite is tested |
@@ -37,24 +39,111 @@ Settings come from environment variables or a `.env` file (copy `.env.example`).
 
 ## AWS and IAM setup
 
-Use a sandbox account. Two identities are used, and the scanner code never touches the
-remediator session.
+Use a sandbox account, never production. Two identities are used:
 
-1. **Scanner** (read-only): attach `iam/scanner_policy.json` to a user or SSO role and put
-   it in `AWS_PROFILE`.
-2. **Remediator** (changes resources): create a role with `iam/remediator_policy.json` and
-   `iam/permission_boundary.json` as its boundary. Edit `iam/remediator_trust_policy.json`
-   (replace `<ACCOUNT_ID>` and the principal) and use it as the trust policy. It requires
-   MFA. Put the role ARN in `REMEDIATOR_ROLE_ARN`.
-3. Resources the remediator may change are scoped by name: buckets, trails and RDS
-   instances called `mscan-demo-*`, and security groups tagged `Name=mscan-demo-*`. IAM
-   password policy and EBS default encryption are account-wide and cannot be scoped.
+- **Scanner** (`AWS_PROFILE`): an IAM user with the read-only `iam/scanner_policy.json`.
+  Scanning, viewing results and verifying fixes only ever use this identity.
+- **Remediator**: a role that makes the changes. It can only be assumed by the scanner
+  user *with MFA*, for a limited time, and the app never falls back to the scanner
+  identity if that fails.
+
+Run the setup as an administrator (`mscan-admin` below), replacing `<ACCOUNT_ID>`:
+
+```powershell
+# 1. Scanner user, read-only, with an access key for AWS_PROFILE
+aws iam create-user --user-name mscan-scanner --profile mscan-admin
+aws iam put-user-policy --user-name mscan-scanner --policy-name mscan-read --policy-document file://iam/scanner_policy.json --profile mscan-admin
+aws iam create-access-key --user-name mscan-scanner --profile mscan-admin
+aws configure --profile mscan-scanner        # paste the key; region e.g. ap-south-1
+```
+
+2. **Enable MFA on the scanner user.** In the AWS console: IAM > Users > `mscan-scanner` >
+   Security credentials > *Assign MFA device* > Authenticator app, then scan the QR code
+   with an authenticator app (Google Authenticator, Microsoft Authenticator, etc.).
+3. **Find the MFA serial number.** It is the device ARN shown under *Multi-factor
+   authentication* on that page, for example `arn:aws:iam::<ACCOUNT_ID>:mfa/scanner-phone`.
+   Or run:
+
+   ```powershell
+   aws iam list-mfa-devices --user-name mscan-scanner --profile mscan-admin   # SerialNumber
+   ```
+
+```powershell
+# 4. Remediator role. Edit iam/remediator_trust_policy.json first: replace <ACCOUNT_ID>
+#    and <SCANNER_USER> (mscan-scanner). Keep its MFA condition.
+aws iam create-policy --policy-name mscan-boundary --policy-document file://iam/permission_boundary.json --profile mscan-admin
+aws iam create-role --role-name mscan-remediator --assume-role-policy-document file://iam/remediator_trust_policy.json --permissions-boundary arn:aws:iam::<ACCOUNT_ID>:policy/mscan-boundary --profile mscan-admin
+aws iam put-role-policy --role-name mscan-remediator --policy-name mscan-fix --policy-document file://iam/remediator_policy.json --profile mscan-admin
+
+# 5. Let the scanner user assume that role (only with MFA). Edit <ACCOUNT_ID> first.
+aws iam put-user-policy --user-name mscan-scanner --policy-name mscan-assume --policy-document file://iam/scanner_assume_remediator_policy.json --profile mscan-admin
+```
+
+6. Copy `.env.example` to `.env` and set:
+
+   ```
+   DEMO_BACKEND=aws
+   AWS_PROFILE=mscan-scanner
+   REGIONS=ap-south-1
+   REMEDIATOR_ROLE_ARN=arn:aws:iam::<ACCOUNT_ID>:role/mscan-remediator
+   MFA_SERIAL_NUMBER=arn:aws:iam::<ACCOUNT_ID>:mfa/scanner-phone
+   REMEDIATOR_SESSION_SECONDS=3600
+   ```
+
+   `REMEDIATOR_SESSION_SECONDS` must not exceed the role's maximum session duration
+   (1 hour by default).
+
+Resources the remediator may change are scoped by name: buckets, trails and RDS instances
+called `mscan-demo-*`, and security groups tagged `Name=mscan-demo-*`. IAM password policy
+and EBS default encryption are account-wide; the executor refuses them unless you pass
+the `--i-know-what-im-doing` override.
 
 The policies were checked by recording every API call the code makes under moto and
 comparing it with the policy files (`tests/test_iam_policy_coverage.py`). moto does not
 enforce IAM, so they have not been run against live IAM. Check them first with
 `aws iam simulate-principal-policy`.
 
+### Running against AWS, and the MFA code
+
+```powershell
+$env:AWS_PROFILE="mscan-admin"; $env:AWS_REGION="ap-south-1"
+python -m simulate.seed_misconfigs            # dry run
+python -m simulate.seed_misconfigs --execute  # creates mscan-demo-* resources
+Remove-Item Env:AWS_PROFILE                   # the app uses AWS_PROFILE from .env
+
+python -m backend.app                         # terminal 1: API on 127.0.0.1:5000
+.\scripts\start-frontend.ps1                  # terminal 2: http://localhost:5173
+```
+
+- **Starting the backend:** it offers to take the MFA code straight away (input hidden,
+  press Enter to skip). Scanning works without it.
+- **In the dashboard:** the Remediation tab shows a *Remediator session* box. Type the
+  current 6-digit code from your authenticator app and click *Start session*. Planning,
+  executing and rolling back a fix need an active session. If one is missing, the API
+  answers `401 mfa_required` and the box asks for a code.
+- **On the CLI:** `mscan plan`, `mscan execute` and `mscan rollback` prompt for the code
+  (hidden input) when no session is active. Each CLI command is its own process, so each
+  one asks.
+- **What is checked:** the app calls STS `AssumeRole` with `SerialNumber` and `TokenCode`.
+  The code is used for that one call. Neither the code nor the temporary credentials are
+  logged or written to disk; the audit trail records only the outcome
+  (`RemediatorSession.ASSUMED` with the expiry time, or `ASSUME_FAILED` with the error
+  code).
+- **When credentials expire:** they are kept in memory for `REMEDIATOR_SESSION_SECONDS`.
+  Five minutes before expiry they stop being used, so a fix never starts on credentials
+  that may lapse mid-change. The next action asks for a new code. Restarting the backend
+  also clears them. If AWS reports expired credentials during a fix, the session is
+  dropped and the plan is marked FAILED; enter a new code and roll it back from the
+  snapshot.
+- **Errors:** a wrong or reused code, a serial that does not match the user's device, or a
+  missing trust relationship each produce a specific message, and nothing is changed.
+
+Clean up afterwards:
+
+```powershell
+$env:AWS_PROFILE="mscan-admin"; $env:AWS_REGION="ap-south-1"
+python -m simulate.seed_misconfigs --cleanup
+```
 ## Use
 
 ```powershell
@@ -97,7 +186,9 @@ pip install --no-deps -e .
 
 Open **http://localhost:5173**. A banner at the top says which data source you are
 looking at. Every start resets the demo to a clean state (about 30 seconds). If port
-5000 or 5001 is busy, the backend script says so and exits; close the old process.
+5000 or 5002 is busy, the backend script says so and exits; close the old process.
+The scripted demo (`python demo/run_demo.py`, moto on 5001) uses a separate folder and port,
+so it can run while the dashboard backend is up.
 
 Demo path in the dashboard:
 
@@ -128,7 +219,8 @@ The API has no authentication and binds to 127.0.0.1 only. Keep it local.
 | `GET/POST /api/scans`, `GET /api/scans/<id>`, `GET /api/scans/<id>/findings` | Scans and findings |
 | `GET /api/score/history`, `GET /api/score/<id>/explain`, `GET /api/compliance/<id>` | Score and CIS view |
 | `POST /api/remediation/plan` (`{"finding_ids": [...]}`), `GET /api/remediation/plans` | Plans |
-| `POST /api/remediation/<id>/approve\|reject\|execute\|rollback` | Plan actions |
+| `POST /api/remediation/<id>/approve\|reject\|execute\|verify\|rollback` | Plan actions (`401 mfa_required` on AWS without a remediator session) |
+| `GET/POST/DELETE /api/remediator/session` | Remediator session status, start with `{"token_code": "123456"}`, end |
 | `GET /api/audit`, `GET /api/audit/verify` | Audit log and chain check |
 | `GET /api/drift/events` | Drift found by the poller |
 | `GET /api/reports/<scan-id>.html\|.pdf` | Reports |
