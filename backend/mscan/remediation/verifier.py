@@ -70,11 +70,19 @@ def verify_plan(plan_id: str, actor: str = "mscan") -> RemediationPlanRow:
 
     verified = any(r.status.value == "PASS" for r in target)
 
-    # Regression: collect any new FAIL on the same resource from other checks
+    # Regression: a check on the same resource that was NOT failing in the
+    # original scan but fails now. Failures that already existed are not regressions.
+    from mscan.db.repo import get_findings
+
+    failed_before = {
+        f.check_id
+        for f in get_findings(finding.scan_id, status="FAIL")
+        if f.resource_id == finding.resource_id
+    }
     service_metas = registry.list_checks(services=[finding.service])
     regressions = []
     for m in service_metas:
-        if m.check_id == finding.check_id:
+        if m.check_id == finding.check_id or m.check_id in failed_before:
             continue
         for r in registry.run_check(m, ctx, scan_id="verify-regression"):
             if r.resource_id == finding.resource_id and r.status.value == "FAIL":
