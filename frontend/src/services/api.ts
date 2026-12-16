@@ -455,4 +455,71 @@ export const deleteHoneytoken = async (id: number) => {
     return r.data as { message: string; status: string };
 };
 
+// ─── mscan (posture scanner) ────────────────────────────────────────────────
+
+export interface PostureFinding {
+    id: string;
+    check_id: string;
+    service: string;
+    region: string;
+    resource_id: string;
+    status: "PASS" | "FAIL" | "ERROR" | "NA";
+    severity: string;
+    cis_control: string;
+    cis_section: string;
+    title: string;
+    explanation: string;
+    remediation_text: string;
+    auto_fixable: boolean;
+    fixer_id: string | null;
+}
+
+export interface ComplianceBucket { pass: number; fail: number; compliance_pct: number }
+
+export interface PostureScore {
+    scan_id: string;
+    posture_score: number;
+    by_service: Record<string, ComplianceBucket>;
+    by_cis_section: Record<string, ComplianceBucket>;
+    top_contributors: { check_id: string; resource_id: string; severity: string; penalty: number }[];
+    coverage: { total: number; pass: number; fail: number; error: number; na: number };
+}
+
+export interface RemediationPlan {
+    id: string;
+    fixer_id: string;
+    risk_tier: number;
+    state: string;
+    created_at: string;
+    diff?: { before: unknown; after: unknown };
+    blast_radius?: string[];
+}
+
+export interface AuditEntry {
+    id: string; event_type: string; actor: string;
+    resource_id: string | null; entry_hash: string; created_at: string;
+}
+
+export const startPostureScan = async () => (await API.post("/api/scans", {})).data;
+export const listPostureScans = async () =>
+    (await API.get("/api/scans")).data as { scans: { id: string; started_at: string }[] };
+export const getPostureFindings = async (scanId: string, params: Record<string, string> = {}) =>
+    (await API.get(`/api/scans/${scanId}/findings`, { params })).data as
+        { total: number; findings: PostureFinding[] };
+export const getPostureScore = async (scanId: string) =>
+    (await API.get(`/api/score/${scanId}/explain`)).data as PostureScore;
+export const getScoreHistory = async () =>
+    (await API.get("/api/score/history")).data as { history: { scan_id: string; score: number; timestamp: string }[] };
+export const createPlans = async (finding_ids: string[]) =>
+    (await API.post("/api/remediation/plan", { finding_ids })).data;
+export const listPlans = async () =>
+    (await API.get("/api/remediation/plans")).data as { plans: RemediationPlan[] };
+export const planAction = async (id: string, action: "approve" | "reject" | "execute" | "rollback",
+                                 body: Record<string, unknown> = {}) =>
+    (await API.post(`/api/remediation/${id}/${action}`, body)).data;
+export const getAudit = async () =>
+    (await API.get("/api/audit")).data as { entries: AuditEntry[] };
+export const verifyAudit = async () =>
+    (await API.get("/api/audit/verify")).data as { chain_intact: boolean; first_broken_id: string | null };
+
 export default API;

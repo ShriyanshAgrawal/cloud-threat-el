@@ -9,6 +9,7 @@ import Honeytokens from "./pages/Honeytokens";
 import Campaigns from "./pages/Campaigns";
 import IntelQuality from "./pages/IntelQuality";
 import Coverage from "./pages/Coverage";
+import Posture from "./pages/Posture";
 import "./App.css";
 
 type Page =
@@ -21,9 +22,11 @@ type Page =
     | "honeytokens"
     | "campaigns"
     | "intel-quality"
-    | "coverage";
+    | "coverage"
+    | "posture";
 
 const NAV_ITEMS: { id: Page; label: string }[] = [
+    { id: "posture",       label: "Posture & Remediation" },
     { id: "dashboard",     label: "Dashboard" },
     { id: "intelligence",  label: "Threat Intelligence" },
     { id: "aws",           label: "AWS Security Findings" },
@@ -68,6 +71,7 @@ function App() {
             </aside>
 
             <main className="main-content">
+                {activePage === "posture"       && <Posture />}
                 {activePage === "dashboard"     && <Dashboard />}
                 {activePage === "intelligence"  && <ThreatIntelligence />}
                 {activePage === "aws"           && <AWSFindings />}
