@@ -1,177 +1,177 @@
 """
-Drift trigger — maps config-change CloudTrail events to affected resources
-and rescans them. Reuses the existing cloudtrail_analyzer cache and
-SUSPICIOUS_EVENTS set so no extra AWS calls are made.
+Drift trigger: for each configuration-changing CloudTrail event, rescan only the
+affected resource and record any new failure as drift, with the acting principal and
+the detection latency. Each CloudTrail eventID is processed once; a replay is skipped.
 """
 
 from __future__ import annotations
 
+import hashlib
+import importlib
+import logging
 from datetime import UTC, datetime
 
 from mscan.audit.hashchain import append_audit
+from mscan.db.models import DriftEvent
+from mscan.drift.mapping import (
+    DRIFT_EVENTS,
+    EVENT_SPECS,
+    resolve_resource,
+    result_matches,
+)
 
-# Config-changing events that the drift trigger cares about
-DRIFT_EVENTS = {
-    "PutBucketAcl",
-    "PutBucketPolicy",
-    "DeleteBucketPolicy",
-    "DeletePublicAccessBlock",
-    "PutBucketPublicAccessBlock",
-    "AuthorizeSecurityGroupIngress",
-    "RevokeSecurityGroupIngress",
-    "CreateAccessKey",
-    "AttachUserPolicy",
-    "CreatePolicyVersion",
-    "StopLogging",
-    "DeleteTrail",
-    "UpdateTrail",
-    "PutEventSelectors",
-    "ModifyDBInstance",
-    "DeactivateMFADevice",
-}
+log = logging.getLogger(__name__)
+
+__all__ = ["DRIFT_EVENTS", "process_events"]
+
+_CHECK_MODULES = [
+    "mscan.checks.s3",
+    "mscan.checks.iam",
+    "mscan.checks.ec2",
+    "mscan.checks.vpc",
+    "mscan.checks.rds",
+    "mscan.checks.cloudtrail",
+]
 
 
-def _extract_resource(event: dict) -> str | None:
-    """Extract the affected resource ID from a CloudTrail event dict."""
-    params = event.get("request_parameters") or {}
-    if isinstance(params, dict):
-        for key in ("bucketName", "groupId", "dBInstanceIdentifier", "trailName"):
-            val = params.get(key)
-            if val:
-                return str(val)
-    return event.get("username")
+def _event_key(event: dict, resource_id: str | None) -> str:
+    """The CloudTrail eventID, or a stable hash when a caller did not supply one."""
+    if event.get("event_id"):
+        return str(event["event_id"])
+    raw = "|".join(
+        [
+            str(event.get("event", "")),
+            str(event.get("event_time", "")),
+            str(event.get("username", "")),
+            str(resource_id),
+        ]
+    )
+    return "synthetic:" + hashlib.sha256(raw.encode()).hexdigest()[:32]
+
+
+def _latency_ms(event_time: object) -> float | None:
+    try:
+        when = datetime.fromisoformat(str(event_time).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return round((datetime.now(UTC) - when).total_seconds() * 1000, 1)
+
+
+def _already_failing() -> set[tuple[str, str]]:
+    """(check_id, resource_id) pairs that already failed in the latest full scan."""
+    from mscan.db.repo import get_findings, list_scans
+
+    scans = list_scans()
+    if not scans:
+        return set()
+    return {
+        (f.check_id, f.resource_id) for f in get_findings(scans[0].id, status="FAIL")
+    }
 
 
 def process_events(events: list[dict]) -> list[dict]:
-    """
-    Filter CloudTrail events for config-changing calls and return
-    drift findings — new FAILs that were not present before the event.
+    """Process change events and return one record per event that caused new failures.
 
-    Each drift finding includes:
-      event_name, resource_id, actor, event_time, detection_latency_ms, new_findings
+    An event is skipped when its eventID was already processed. A failure that was
+    already present in the latest scan is not new, so it is not reported as drift.
     """
-    drift_records = []
+    from mscan.db.repo import claim_drift_event, finish_drift_event
+
+    records: list[dict] = []
+    baseline: set[tuple[str, str]] | None = None
     for event in events:
-        if event.get("event") not in DRIFT_EVENTS:
+        name = event.get("event", "")
+        if name not in DRIFT_EVENTS:
             continue
-        resource_id = _extract_resource(event)
-        actor = event.get("username", "unknown")
-        event_time = event.get("event_time", "")
+        actor = event.get("username") or "unknown"
+        event_time = str(event.get("event_time", ""))
+        region = event.get("aws_region") or "us-east-1"
+        resource_id = resolve_resource(name, event.get("request_parameters"), actor)
+        key = _event_key(event, resource_id)
+        latency = _latency_ms(event_time)
 
-        # Rescan the specific resource
-        new_findings = _rescan_resource(
-            event.get("event", ""), resource_id, event.get("aws_region") or "us-east-1"
+        claimed = claim_drift_event(
+            DriftEvent(
+                event_id=key,
+                event_name=name,
+                resource_id=resource_id,
+                actor=actor,
+                event_time=event_time,
+                detection_latency_ms=latency,
+                new_findings=[],
+            )
         )
+        if not claimed:
+            continue  # replay: already processed, no second audit row
+        if resource_id is None:
+            log.warning("drift: cannot tell which resource %s changed (%s)", name, key)
+            continue
 
-        if new_findings:
-            # Detection latency: time from event to now
-            latency_ms: float | None = None
-            try:
-                et = datetime.fromisoformat(str(event_time).replace("Z", "+00:00"))
-                if et.tzinfo is None:
-                    et = et.replace(tzinfo=UTC)
-                latency_ms = round((datetime.now(UTC) - et).total_seconds() * 1000, 1)
-            except Exception:
-                pass
-
-            record = {
-                "event_name": event.get("event"),
+        if baseline is None:
+            baseline = _already_failing()
+        fails = [
+            f
+            for f in _rescan_resource(name, resource_id, region)
+            if (f["check_id"], f["resource_id"]) not in baseline
+        ]
+        for f in fails:
+            f["actor"] = actor
+        finish_drift_event(key, latency, fails)
+        if not fails:
+            continue
+        records.append(
+            {
+                "event_id": key,
+                "event_name": name,
                 "resource_id": resource_id,
                 "actor": actor,
                 "event_time": event_time,
-                "detection_latency_ms": latency_ms,
-                "new_findings": [
-                    {
-                        "check_id": f["check_id"],
-                        "title": f["title"],
-                        "severity": f["severity"],
-                    }
-                    for f in new_findings
-                ],
+                "detection_latency_ms": latency,
+                "new_findings": fails,
             }
-            drift_records.append(record)
-            append_audit(
-                "Drift",
-                resource_id or "unknown",
-                "DRIFT_DETECTED",
-                actor,
-                {"event": event.get("event"), "new_findings": len(new_findings)},
-            )
+        )
+        append_audit(
+            "Drift",
+            resource_id,
+            "DRIFT_DETECTED",
+            actor,
+            {"event": name, "event_id": key, "new_findings": len(fails)},
+        )
+    return records
 
-    return drift_records
 
-
-def _rescan_resource(
-    event_name: str, resource_id: str | None, region: str
-) -> list[dict]:
-    """
-    Run the checks relevant to this event type and return new FAILs.
-    Returns an empty list if the resource cannot be identified.
-    """
-    if not resource_id:
+def _rescan_resource(event_name: str, resource_id: str, region: str) -> list[dict]:
+    """Run only the checks tied to this event; return FAILs on the changed resource."""
+    spec = EVENT_SPECS.get(event_name)
+    if spec is None:
         return []
 
-    # Map event → service → check_ids to run
-    event_to_checks = {
-        "PutBucketAcl": ("s3", ["s3.acl_no_public"]),
-        "PutBucketPolicy": ("s3", ["s3.tls_policy", "s3.bucket_policy_no_star"]),
-        "DeleteBucketPolicy": ("s3", ["s3.tls_policy"]),
-        "DeletePublicAccessBlock": ("s3", ["s3.public_access_block"]),
-        "PutBucketPublicAccessBlock": ("s3", ["s3.public_access_block"]),
-        "AuthorizeSecurityGroupIngress": (
-            "ec2",
-            ["ec2.sg_no_open_ssh", "ec2.sg_no_open_rdp", "ec2.sg_no_all_traffic"],
-        ),
-        "StopLogging": ("cloudtrail", ["cloudtrail.trail_logging"]),
-        "DeleteTrail": ("cloudtrail", ["cloudtrail.multi_region"]),
-        "UpdateTrail": ("cloudtrail", ["cloudtrail.log_validation"]),
-        "PutEventSelectors": ("cloudtrail", ["cloudtrail.trail_logging"]),
-        "AttachUserPolicy": ("iam", ["iam.no_admin_on_user"]),
-        "CreatePolicyVersion": ("iam", ["iam.no_star_star_policy"]),
-        "ModifyDBInstance": ("rds", ["rds.no_public_access"]),
-        "DeactivateMFADevice": ("iam", ["iam.user_mfa"]),
-    }
-
-    _service, check_ids = event_to_checks.get(event_name, (None, []))
-    if not check_ids:
-        return []
-
-    import importlib
-
-    for mod in [
-        "mscan.checks.s3",
-        "mscan.checks.iam",
-        "mscan.checks.ec2",
-        "mscan.checks.vpc",
-        "mscan.checks.rds",
-        "mscan.checks.cloudtrail",
-    ]:
-        try:
-            importlib.import_module(mod)
-        except ImportError:
-            pass
+    for mod in _CHECK_MODULES:
+        importlib.import_module(mod)
 
     from mscan.core.models import Status
     from mscan.core.registry import CheckContext, registry
     from mscan.core.session import get_scanner_session
 
-    session = get_scanner_session()
-    ctx = CheckContext(session=session, region=region)
-    new_fails = []
-
-    for cid in check_ids:
-        metas = [m for m in registry.list_checks() if m.check_id == cid]
-        for meta in metas:
-            for result in registry.run_check(meta, ctx, scan_id="drift"):
-                if result.resource_id == resource_id and result.status == Status.FAIL:
-                    new_fails.append(
-                        {
-                            "check_id": result.check_id,
-                            "title": result.title,
-                            "severity": result.severity.value,
-                            "drift_introduced": True,
-                            "actor": "drift",
-                        }
-                    )
-
-    return new_fails
+    ctx = CheckContext(session=get_scanner_session(), region=region)
+    wanted = set(spec.checks)
+    fails: list[dict] = []
+    for meta in registry.list_checks():
+        if meta.check_id not in wanted:
+            continue
+        for result in registry.run_check(meta, ctx, scan_id="drift"):
+            if result.status == Status.FAIL and result_matches(
+                event_name, resource_id, result.resource_id, region
+            ):
+                fails.append(
+                    {
+                        "check_id": result.check_id,
+                        "resource_id": result.resource_id,
+                        "title": result.title,
+                        "severity": result.severity.value,
+                        "drift_introduced": True,
+                    }
+                )
+    return fails

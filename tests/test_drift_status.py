@@ -1,7 +1,6 @@
-"""Status of the CloudTrail drift trigger (requirement R13).
+"""CloudTrail drift trigger (requirement R13).
 
-Passing tests cover what works. ``xfail(strict=True)`` tests document known gaps
-and will start failing (prompting removal of the marker) once a gap is fixed.
+Covers resource mapping, eventID de-duplication and the audit chain.
 """
 
 import boto3
@@ -28,6 +27,7 @@ def drift_db(tmp_path, monkeypatch):
 def _event(name: str, actor: str, params: dict) -> dict:
     return {
         "event": name,
+        "event_id": f"evt-{name}-{actor}-{sorted(params.items())}",
         "username": actor,
         "event_time": NOW,
         "aws_region": "us-east-1",
@@ -87,11 +87,6 @@ def test_non_drift_events_are_ignored(drift_db) -> None:
 
 
 @mock_aws
-@pytest.mark.xfail(
-    strict=True,
-    reason="GAP: CloudTrail events carry the trail in requestParameters.name; "
-    "trigger._extract_resource only reads trailName, so StopLogging is never matched.",
-)
 def test_stop_logging_is_detected(drift_db) -> None:
     boto3.client("s3", region_name="us-east-1").create_bucket(Bucket="trail-logs")
     ct = boto3.client("cloudtrail", region_name="us-east-1")
@@ -103,11 +98,6 @@ def test_stop_logging_is_detected(drift_db) -> None:
 
 
 @mock_aws
-@pytest.mark.xfail(
-    strict=True,
-    reason="GAP: replaying the same CloudTrail event writes a new DRIFT_DETECTED audit "
-    "entry every time; there is no de-duplication.",
-)
 def test_replaying_an_event_does_not_duplicate_audit_entries(drift_db) -> None:
     boto3.client("s3", region_name="us-east-1").create_bucket(Bucket="mscan-demo-drift")
     event = _event(

@@ -139,6 +139,49 @@ def audit_verify() -> None:
 
 
 @app.command()
+def drift(
+    once: bool = typer.Option(False, "--once", help="Poll CloudTrail once and exit."),
+    watch: bool = typer.Option(False, "--watch", help="Poll until interrupted."),
+    interval: int = typer.Option(60, "--interval", help="Seconds between polls."),
+    since_minutes: int = typer.Option(
+        15, "--since-minutes", help="First-poll lookback."
+    ),
+) -> None:
+    """Detect configuration drift from CloudTrail write events."""
+    from datetime import timedelta
+
+    from mscan.drift.poller import DriftPollError, poll_once
+    from mscan.drift.poller import watch as watch_loop
+
+    if once == watch:
+        console.print("[red]Choose exactly one of --once or --watch.[/red]")
+        raise typer.Exit(2)
+
+    def show(records: list[dict]) -> None:
+        if not records:
+            console.print("[dim]No new drift.[/dim]")
+        for r in records:
+            ids = ", ".join(f["check_id"] for f in r["new_findings"])
+            console.print(
+                f"[red]DRIFT[/red] {r['event_name']} on {r['resource_id']} by "
+                f"{r['actor']} -> {ids} (latency {r['detection_latency_ms']} ms)"
+            )
+
+    lookback = timedelta(minutes=since_minutes)
+    try:
+        if once:
+            show(poll_once(lookback=lookback))
+        else:
+            console.print(f"[cyan]Watching every {interval}s. Ctrl+C to stop.[/cyan]")
+            watch_loop(interval, on_records=show, lookback=lookback)
+    except DriftPollError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1) from exc
+    except KeyboardInterrupt:
+        console.print("Stopped.")
+
+
+@app.command()
 def seed(execute: bool = typer.Option(False, "--execute")) -> None:
     """Seed demo misconfigurations."""
     import subprocess

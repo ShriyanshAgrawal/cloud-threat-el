@@ -163,3 +163,35 @@ class ScoreHistory(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utc_now
     )
+
+
+class DriftEvent(Base):
+    """One processed CloudTrail change event. ``event_id`` is unique so a replayed
+    event is recognised and skipped."""
+
+    __tablename__ = "drift_events"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    event_id: Mapped[str] = mapped_column(String(256), nullable=False, unique=True)
+    event_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    resource_id: Mapped[str | None] = mapped_column(String(512))
+    actor: Mapped[str] = mapped_column(String(256), nullable=False, default="unknown")
+    event_time: Mapped[str] = mapped_column(String(64), default="")
+    detected_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utc_now
+    )
+    detection_latency_ms: Mapped[float | None] = mapped_column(Float)
+    new_findings: Mapped[list[Any]] = mapped_column(JSON, default=list)
+
+
+class DriftState(Base):
+    """Poller cursor: the newest event seen, so a restart resumes where it stopped."""
+
+    __tablename__ = "drift_state"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    last_event_id: Mapped[str | None] = mapped_column(String(256))
+    last_event_time: Mapped[str | None] = mapped_column(String(64))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utc_now
+    )

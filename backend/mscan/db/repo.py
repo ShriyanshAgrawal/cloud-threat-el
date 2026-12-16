@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from uuid import uuid4
 
 from sqlalchemy import create_engine, select
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as OrmSession
 from sqlalchemy.orm import sessionmaker
 
@@ -16,6 +18,8 @@ from mscan.db.models import (
     AuditLog,
     Base,
     CheckResultRow,
+    DriftEvent,
+    DriftState,
     RemediationPlanRow,
     Scan,
     ScoreHistory,
@@ -208,3 +212,56 @@ def get_audit_log(limit: int = 500) -> list[AuditLog]:
         return list(
             s.scalars(select(AuditLog).order_by(AuditLog.created_at).limit(limit))
         )
+
+
+# ---------------------------------------------------------------------------
+# Drift
+# ---------------------------------------------------------------------------
+
+
+def claim_drift_event(row: DriftEvent) -> bool:
+    """Insert the event. Return False if its event_id was already processed."""
+    with _session() as s:
+        s.add(row)
+        try:
+            s.commit()
+        except IntegrityError:
+            s.rollback()
+            return False
+        return True
+
+
+def finish_drift_event(
+    event_id: str, latency_ms: float | None, new_findings: list[dict]
+) -> None:
+    with _session() as s:
+        row = s.scalars(select(DriftEvent).where(DriftEvent.event_id == event_id)).one()
+        row.detection_latency_ms = latency_ms
+        row.new_findings = new_findings
+        s.commit()
+
+
+def list_drift_events(only_with_findings: bool = True) -> list[DriftEvent]:
+    with _session() as s:
+        rows = list(
+            s.scalars(select(DriftEvent).order_by(DriftEvent.detected_at.desc()))
+        )
+    return [r for r in rows if r.new_findings] if only_with_findings else rows
+
+
+def get_drift_state(key: str = "cloudtrail") -> DriftState | None:
+    with _session() as s:
+        return s.get(DriftState, key)
+
+
+def save_drift_state(key: str, event_id: str | None, event_time: str | None) -> None:
+    with _session() as s:
+        s.merge(
+            DriftState(
+                key=key,
+                last_event_id=event_id,
+                last_event_time=event_time,
+                updated_at=datetime.now(UTC),
+            )
+        )
+        s.commit()

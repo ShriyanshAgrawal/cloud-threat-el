@@ -338,21 +338,31 @@ def verify_audit():
 
 @bp.route("/drift/events")
 def drift_events():
-    """
-    Returns recent config-change CloudTrail events that may indicate drift.
-    Reuses the existing cloudtrail_analyzer cache — no extra AWS call.
-    """
-    try:
-        from backend.log_analysis.cloudtrail_analyzer import _cache_result
-        from mscan.drift.trigger import DRIFT_EVENTS, process_events
+    """Drift detected by the poller (`mscan drift`). Reads the database only."""
+    from mscan.db.repo import get_drift_state, list_drift_events
 
-        events = [e for e in (_cache_result or []) if e.get("event") in DRIFT_EVENTS]
-        drift = process_events(events)
-        return jsonify(
-            {"drift_events": drift, "total": len(drift), "status": "success"}
-        )
-    except Exception as exc:
-        return jsonify({"error": str(exc), "status": "failed"}), 500
+    rows = list_drift_events()
+    state = get_drift_state()
+    return jsonify(
+        {
+            "drift_events": [
+                {
+                    "event_id": r.event_id,
+                    "event_name": r.event_name,
+                    "resource_id": r.resource_id,
+                    "actor": r.actor,
+                    "event_time": r.event_time,
+                    "detected_at": str(r.detected_at),
+                    "detection_latency_ms": r.detection_latency_ms,
+                    "new_findings": r.new_findings,
+                }
+                for r in rows
+            ],
+            "total": len(rows),
+            "last_polled_event_time": state.last_event_time if state else None,
+            "status": "success",
+        }
+    )
 
 
 # ---------------------------------------------------------------------------
