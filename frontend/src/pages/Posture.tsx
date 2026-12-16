@@ -4,12 +4,12 @@ import {
 } from "recharts";
 import {
     startPostureScan, listPostureScans, getPostureFindings, getPostureScore, getScoreHistory,
-    createPlans, listPlans, planAction, getAudit, verifyAudit,
-    type PostureFinding, type PostureScore, type RemediationPlan, type AuditEntry,
+    createPlans, listPlans, planAction,
+    type PostureFinding, type PostureScore, type RemediationPlan,
 } from "../services/api";
 import PlanDetail from "../components/PlanDetail";
 
-type Tab = "overview" | "findings" | "remediation" | "audit";
+type Tab = "overview" | "findings" | "remediation";
 
 const sevClass = (s: string) =>
     s === "CRITICAL" ? "badge badge-critical" : s === "HIGH" ? "badge badge-high"
@@ -22,8 +22,6 @@ export default function Posture() {
     const [history, setHistory] = useState<{ n: number; score: number }[]>([]);
     const [findings, setFindings] = useState<PostureFinding[]>([]);
     const [plans, setPlans] = useState<RemediationPlan[]>([]);
-    const [audit, setAudit] = useState<AuditEntry[]>([]);
-    const [chain, setChain] = useState<string>("");
     const [statusFilter, setStatusFilter] = useState("FAIL");
     const [selectedPlan, setSelectedPlan] = useState("");
     const [busy, setBusy] = useState(false);
@@ -37,10 +35,9 @@ export default function Posture() {
                 sid = s[0]?.id ?? "";
                 setScanId(sid);
             }
-            const [h, p, a] = await Promise.all([getScoreHistory(), listPlans(), getAudit()]);
+            const [h, p] = await Promise.all([getScoreHistory(), listPlans()]);
             setHistory(h.history.map((x, i) => ({ n: i + 1, score: x.score })));
             setPlans(p.plans);
-            setAudit(a.entries);
             if (sid) {
                 setScore(await getPostureScore(sid));
                 setFindings((await getPostureFindings(sid)).findings);
@@ -63,7 +60,7 @@ export default function Posture() {
         finally { setBusy(false); }
     };
 
-    const act = async (id: string, action: "approve" | "reject" | "execute" | "rollback",
+    const act = async (id: string, action: "approve" | "reject" | "execute" | "verify" | "rollback",
                        impactAcknowledged = false) => {
         try {
             const body = action === "approve" ? { approver: "analyst", impact_acknowledged: impactAcknowledged } : {};
@@ -76,14 +73,19 @@ export default function Posture() {
     };
 
     const plan = async (id: string) => {
-        const r = await createPlans([id]);
-        setMsg(r.errors?.length ? { t: r.errors[0].error, ok: false } : { t: "Plan created (pending approval)", ok: true });
+        try {
+            const r = await createPlans([id]);
+            if (r.errors?.length) {
+                setMsg({ t: r.errors[0].error, ok: false });
+            } else {
+                setMsg({ t: "Plan created. Review the dry-run diff, then approve.", ok: true });
+                setSelectedPlan(r.plans[0].id);
+                setTab("remediation");
+            }
+        } catch (e: any) {
+            setMsg({ t: e?.response?.data?.error ?? "Could not create the plan.", ok: false });
+        }
         await load();
-    };
-
-    const verify = async () => {
-        const r = await verifyAudit();
-        setChain(r.chain_intact ? "Chain intact" : `Chain BROKEN at ${r.first_broken_id}`);
     };
 
     const shown = findings.filter(f => !statusFilter || f.status === statusFilter);
@@ -102,14 +104,14 @@ export default function Posture() {
             {msg && <div className={`message-banner ${msg.ok ? "message-success" : "message-error"}`}>{msg.t}</div>}
 
             <div className="filters-bar">
-                {(["overview", "findings", "remediation", "audit"] as Tab[]).map(t => (
+                {(["overview", "findings", "remediation"] as Tab[]).map(t => (
                     <button key={t} className={tab === t ? "" : "btn-secondary"} onClick={() => setTab(t)}>{t}</button>
                 ))}
             </div>
 
             {tab === "overview" && (<>
                 <div className="stats-grid">
-                    <div className="stat-card"><h3>Posture score</h3><h2>{score?.posture_score ?? "—"}</h2></div>
+                    <div className="stat-card"><h3>Posture score</h3><h2>{score?.posture_score ?? "—"}</h2>{history.length > 1 && <small>previous scan: {history[history.length - 2].score}</small>}</div>
                     <div className="stat-card critical"><h3>Failing</h3><h2>{score?.coverage.fail ?? "—"}</h2></div>
                     <div className="stat-card ok"><h3>Passing</h3><h2>{score?.coverage.pass ?? "—"}</h2></div>
                     <div className="stat-card medium"><h3>Errors / NA</h3>
@@ -160,10 +162,11 @@ export default function Posture() {
 
             {tab === "remediation" && (
                 <div className="table-wrapper"><div className="table-scroll"><table>
-                    <thead><tr><th>Fixer</th><th>Tier</th><th>State</th><th>Actions</th></tr></thead>
-                    <tbody>{plans.length === 0 && <tr><td colSpan={4}>No plans yet.</td></tr>}
+                    <thead><tr><th>Resource</th><th>Fixer</th><th>Tier</th><th>State</th><th>Actions</th></tr></thead>
+                    <tbody>{plans.length === 0 && <tr><td colSpan={5}>No plans yet. Open Findings and click Plan fix.</td></tr>}
                         {plans.map(p => (
                             <tr key={p.id}>
+                                <td className="cell-mono">{p.resource_id}</td>
                                 <td>{p.fixer_id}</td>
                                 <td>{p.risk_tier === 3 ? "3 (advisory)" : p.risk_tier}</td>
                                 <td><span className="badge badge-info">{p.state}</span></td>
@@ -172,7 +175,8 @@ export default function Posture() {
                                         onClick={() => setSelectedPlan(selectedPlan === p.id ? "" : p.id)}>
                                         {selectedPlan === p.id ? "Hide" : "Review"}</button>{" "}
                                     {p.state === "APPROVED" && <button onClick={() => act(p.id, "execute")}>Execute</button>}
-                                    {p.state === "EXECUTED" && <button className="btn-secondary"
+                                    {p.state === "EXECUTED" && <button onClick={() => act(p.id, "verify")}>Verify</button>}{" "}
+                                    {(p.state === "EXECUTED" || p.state === "VERIFIED" || p.state === "FAILED_VERIFY") && <button className="btn-secondary"
                                         onClick={() => act(p.id, "rollback")}>Rollback</button>}
                                 </td>
                             </tr>))}</tbody>
@@ -183,18 +187,6 @@ export default function Posture() {
                         onReject={() => act(p.id, "reject")} />))}
                 </div>)}
 
-            {tab === "audit" && (
-                <div className="table-wrapper">
-                    <div className="filters-bar"><button onClick={verify}>Verify chain</button>
-                        {chain && <span className={chain.includes("BROKEN") ? "error" : "cell-muted"}>{chain}</span>}</div>
-                    <div className="table-scroll"><table>
-                        <thead><tr><th>Time</th><th>Event</th><th>Actor</th><th>Resource</th><th>Hash</th></tr></thead>
-                        <tbody>{audit.map(a => (
-                            <tr key={a.id}><td>{a.created_at}</td><td>{a.event_type}</td><td>{a.actor}</td>
-                                <td className="cell-mono">{a.resource_id}</td>
-                                <td className="cell-mono">{a.entry_hash}</td></tr>))}</tbody>
-                    </table></div>
-                </div>)}
         </div>
     );
 }

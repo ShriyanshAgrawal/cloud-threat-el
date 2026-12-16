@@ -1,7 +1,7 @@
 import axios from "axios";
 
 const API = axios.create({
-    baseURL: "http://127.0.0.1:5000",
+    baseURL: import.meta.env.VITE_API_URL ?? "http://127.0.0.1:5000",
     timeout: 120000,
 });
 
@@ -117,7 +117,7 @@ export const createPlans = async (finding_ids: string[]) =>
     (await API.post("/api/remediation/plan", { finding_ids })).data;
 export const listPlans = async () =>
     (await API.get("/api/remediation/plans")).data as { plans: RemediationPlan[] };
-export const planAction = async (id: string, action: "approve" | "reject" | "execute" | "rollback",
+export const planAction = async (id: string, action: "approve" | "reject" | "execute" | "verify" | "rollback",
                                  body: Record<string, unknown> = {}) =>
     (await API.post(`/api/remediation/${id}/${action}`, body)).data;
 export const getAudit = async () =>
@@ -138,6 +138,9 @@ export interface DriftEvent {
 export const getDrift = async () =>
     (await API.get("/api/drift/events")).data as
         { drift_events: DriftEvent[]; total: number; last_polled_event_time: string | null };
+
+export const getHealth = async () =>
+    (await API.get("/api/health")).data as { status: string; mode: "moto" | "aws" | "fixtures" };
 
 export default API;
 
