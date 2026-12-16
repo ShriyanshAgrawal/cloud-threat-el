@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools==80.10.2"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mscan"
+version = "0.1.0"
+description = "AWS misconfiguration scanner"
+requires-python = ">=3.11"
+dependencies = [
+    "boto3==1.44.16",
+    "Flask==3.1.3",
+    "flask-cors==6.0.5",
+    "Jinja2==3.1.6",
+    "pydantic==2.14.4",
+    "pydantic-settings==2.14.2",
+    "python-dotenv==1.2.4",
+    "reportlab==5.1.3",
+    "SQLAlchemy==2.1.9",
+    "typer==0.29.3",
+]
+
+[project.optional-dependencies]
+ai = [
+    "networkx==3.5",
+    "scikit-learn==1.8.0",
+]
+
+[tool.setuptools]
+package-dir = {"" = "backend"}
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["backend"]
+include = ["mscan*"]
+
+[tool.setuptools.package-data]
+mscan = ["checks/cis_map.json", "reports/templates/*.j2"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 88
+include = ["backend/mscan/**/*.py", "tests/**/*.py"]
+src = ["backend"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["backend"]
+addopts = "-ra --cov=mscan --cov-report=term-missing"
