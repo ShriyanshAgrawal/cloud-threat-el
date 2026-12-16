@@ -8,7 +8,8 @@ Enforces ALL five safety conditions before touching AWS:
   4. Resource name matches allowed prefix (or override flag), not protected, not ignored
   5. Risk tier is 1 or 2 — tier 3 is advisory only
 
-Uses ONLY the remediator session. Never imports the scanner session.
+All changes use the remediator session. The only read it makes itself is the
+mscan:ignore tag lookup (tag_guard), which uses the read-only scanner session.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from mscan.db.repo import get_plan, get_result_by_id, save_plan
 from mscan.remediation.approvals import assert_approved
 from mscan.remediation.planner import _load_fixer
 from mscan.remediation.snapshot import save_snapshot
+from mscan.remediation.tag_guard import assert_not_ignored
 
 
 def _check_safety(plan: RemediationPlanRow, finding, force: bool = False) -> None:
@@ -95,6 +97,8 @@ def execute_plan(
 
     # Safety checks (raises on failure — no AWS calls made yet)
     _check_safety(plan, finding, force=force)
+    # Live tag check. Applies even with force: the override covers the name prefix only.
+    assert_not_ignored(finding, "execute", actor)
 
     fixer = _load_fixer(plan.fixer_id, finding)
 

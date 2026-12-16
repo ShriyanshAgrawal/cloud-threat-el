@@ -63,6 +63,11 @@ def create_plan(
             f"Finding {finding_id} ({finding.check_id}) has no fixer registered"
         )
 
+    # Condition 4: never plan a change for a resource tagged mscan:ignore=true.
+    from mscan.remediation.tag_guard import assert_not_ignored
+
+    assert_not_ignored(finding, "plan", created_by)
+
     risk_tier = FIXER_TIERS.get(fixer_id, 3)
 
     # Load the fixer to compute the dry-run diff
