@@ -44,6 +44,7 @@ def _make_finding(
     f.region = region
     f.status = "FAIL"
     f.tags = {}
+    f.evidence = {}
     return f
 
 

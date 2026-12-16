@@ -44,17 +44,23 @@ def _check_safety(plan: RemediationPlanRow, finding, force: bool = False) -> Non
     # Condition 3 — approval current
     assert_approved(plan)
 
-    # Condition 4a — prefix allowlist
+    # Condition 4a — prefix allowlist. Match the human-readable name when the
+    # finding carries one (security groups are identified by sg-xxxx ids, which
+    # never carry the prefix); otherwise the resource id is the name.
     resource_id = finding.resource_id
+    name = (finding.evidence or {}).get("resource_name") or resource_id
     allowed = settings.allowed_prefixes
-    if not force and not any(resource_id.startswith(p) for p in allowed):
+    if not force and not any(name.startswith(p) for p in allowed):
         raise SafetyError(
-            f"Resource '{resource_id}' does not match allowed prefixes {allowed}. "
+            f"Resource '{name}' does not match allowed prefixes {allowed}. "
             f"Pass force=True (--i-know-what-im-doing) to override."
         )
 
-    # Condition 4b — not in protected list
-    if resource_id in settings.protected_resource_list:
+    # Condition 4b — not in protected list (by id or by name)
+    if (
+        resource_id in settings.protected_resource_list
+        or name in settings.protected_resource_list
+    ):
         raise SafetyError(
             f"Resource '{resource_id}' is in PROTECTED_RESOURCES "
             "and cannot be modified."

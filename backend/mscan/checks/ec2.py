@@ -64,7 +64,7 @@ def _no_ssh(ctx: CheckContext) -> Iterator[CheckResult]:
             cis_control=c,
             cis_section=sec,
             title="Security group open SSH (22) to internet",
-            evidence={"group_id": gid, "group_name": sg.get("GroupName")},
+            evidence={"group_id": gid, "resource_name": sg.get("GroupName")},
             explanation=f"SG {gid} allows SSH from 0.0.0.0/0." if flagged else "",
             remediation_text="Restrict SSH to specific IP ranges or VPN.",
             auto_fixable=flagged,
@@ -96,7 +96,7 @@ def _no_rdp(ctx: CheckContext) -> Iterator[CheckResult]:
             cis_control=c,
             cis_section=sec,
             title="Security group open RDP (3389) to internet",
-            evidence={"group_id": gid},
+            evidence={"group_id": gid, "resource_name": sg.get("GroupName")},
             explanation=f"SG {gid} allows RDP from 0.0.0.0/0." if flagged else "",
             remediation_text="Restrict RDP to specific IP ranges or VPN.",
             auto_fixable=flagged,
@@ -126,7 +126,7 @@ def _no_all(ctx: CheckContext) -> Iterator[CheckResult]:
             cis_control=c,
             cis_section=sec,
             title="Security group allows all inbound traffic",
-            evidence={"group_id": gid},
+            evidence={"group_id": gid, "resource_name": sg.get("GroupName")},
             explanation=f"SG {gid} allows all traffic from 0.0.0.0/0."
             if flagged
             else "",
@@ -158,7 +158,10 @@ def _no_db(ctx: CheckContext) -> Iterator[CheckResult]:
             cis_control=c,
             cis_section=sec,
             title="Security group exposes database ports to internet",
-            evidence={"exposed_db_ports": exposed},
+            evidence={
+                "exposed_db_ports": exposed,
+                "resource_name": sg.get("GroupName"),
+            },
             explanation=f"DB ports exposed: {exposed}" if exposed else "",
             remediation_text="Restrict database ports to application subnets only.",
             exposure=Exposure(internet_reachable=bool(exposed)),
