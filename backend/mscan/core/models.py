@@ -1,32 +1,33 @@
 """Core Pydantic data models — the contracts between all modules."""
+
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from enum import Enum
-from typing import Any, Dict, List, Optional
+from datetime import UTC, datetime
+from enum import Enum, StrEnum
+from typing import Any
 from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
 
-class Severity(str, Enum):
+class Severity(StrEnum):
     CRITICAL = "CRITICAL"
-    HIGH     = "HIGH"
-    MEDIUM   = "MEDIUM"
-    LOW      = "LOW"
-    INFO     = "INFO"
+    HIGH = "HIGH"
+    MEDIUM = "MEDIUM"
+    LOW = "LOW"
+    INFO = "INFO"
 
 
-class Status(str, Enum):
-    PASS  = "PASS"
-    FAIL  = "FAIL"
+class Status(StrEnum):
+    PASS = "PASS"
+    FAIL = "FAIL"
     ERROR = "ERROR"
-    NA    = "NA"
+    NA = "NA"
 
 
 class Exposure(BaseModel):
     internet_reachable: bool = False
-    exposed_ports: List[int] = Field(default_factory=list)
+    exposed_ports: list[int] = Field(default_factory=list)
 
 
 class CheckResult(BaseModel):
@@ -36,31 +37,32 @@ class CheckResult(BaseModel):
     Every check must return at least one CheckResult per resource —
     including PASS results, so compliance % is accurate.
     """
-    check_id:          str
-    service:           str
-    region:            str
-    resource_id:       str
-    resource_arn:      str = ""
-    status:            Status
-    severity:          Severity
-    cis_control:       str = "TBD"
-    cis_section:       str = "TBD"
-    title:             str
-    evidence:          Dict[str, Any] = Field(default_factory=dict)
-    explanation:       str = ""
-    remediation_text:  str = ""
-    auto_fixable:      bool = False
-    fixer_id:          Optional[str] = None
-    exposure:          Exposure = Field(default_factory=Exposure)
-    tags:              Dict[str, str] = Field(default_factory=dict)
-    scan_id:           str = ""
-    timestamp:         datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+    check_id: str
+    service: str
+    region: str
+    resource_id: str
+    resource_arn: str = ""
+    status: Status
+    severity: Severity
+    cis_control: str = "TBD"
+    cis_section: str = "TBD"
+    title: str
+    evidence: dict[str, Any] = Field(default_factory=dict)
+    explanation: str = ""
+    remediation_text: str = ""
+    auto_fixable: bool = False
+    fixer_id: str | None = None
+    exposure: Exposure = Field(default_factory=Exposure)
+    tags: dict[str, str] = Field(default_factory=dict)
+    scan_id: str = ""
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
     check_duration_ms: float = 0.0
-    error_code:        Optional[str] = None
+    error_code: str | None = None
     # Backward-compat shim — the old /scan route uses these field names
-    resource:          str = ""  # filled from resource_id if blank
-    type:              str = ""  # filled from service if blank
-    issue:             str = ""  # filled from title if blank
+    resource: str = ""  # filled from resource_id if blank
+    type: str = ""  # filled from service if blank
+    issue: str = ""  # filled from title if blank
 
     def model_post_init(self, __context: Any) -> None:
         if not self.resource:
@@ -72,32 +74,32 @@ class CheckResult(BaseModel):
 
 
 class RiskTier(int, Enum):
-    SAFE       = 1
+    SAFE = 1
     DISRUPTIVE = 2
-    ADVISORY   = 3
+    ADVISORY = 3
 
 
-class PlanState(str, Enum):
-    PLANNED          = "PLANNED"
+class PlanState(StrEnum):
+    PLANNED = "PLANNED"
     PENDING_APPROVAL = "PENDING_APPROVAL"
-    APPROVED         = "APPROVED"
-    REJECTED         = "REJECTED"
-    EXECUTING        = "EXECUTING"
-    EXECUTED         = "EXECUTED"
-    VERIFIED         = "VERIFIED"
-    FAILED_VERIFY    = "FAILED_VERIFY"
-    ROLLED_BACK      = "ROLLED_BACK"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+    EXECUTING = "EXECUTING"
+    EXECUTED = "EXECUTED"
+    VERIFIED = "VERIFIED"
+    FAILED_VERIFY = "FAILED_VERIFY"
+    ROLLED_BACK = "ROLLED_BACK"
 
 
 class ScanSummary(BaseModel):
-    scan_id:    str = Field(default_factory=lambda: str(uuid4()))
-    started_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    ended_at:   Optional[datetime] = None
-    services:   List[str] = Field(default_factory=list)
-    regions:    List[str] = Field(default_factory=list)
-    total:      int = 0
-    passed:     int = 0
-    failed:     int = 0
-    errors:     int = 0
-    na:         int = 0
+    scan_id: str = Field(default_factory=lambda: str(uuid4()))
+    started_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    ended_at: datetime | None = None
+    services: list[str] = Field(default_factory=list)
+    regions: list[str] = Field(default_factory=list)
+    total: int = 0
+    passed: int = 0
+    failed: int = 0
+    errors: int = 0
+    na: int = 0
     duration_s: float = 0.0

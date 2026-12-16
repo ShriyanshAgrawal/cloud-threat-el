@@ -1,18 +1,26 @@
 """EC2 fixers — tier 2 (SG revoke) and tier 2 (EBS default encryption)."""
+
 from __future__ import annotations
+
 from typing import Any
+
 from botocore.exceptions import ClientError
+
 from mscan.remediation.fixers._base import BaseFixer
 
 _ADMIN_PORTS = {22, 3389}
 
 
 class SGRevokeOpenAdminPorts(BaseFixer):
-    """Revoke only the specific 0.0.0.0/0 rules for port 22 and 3389 — leaves other rules intact."""
-    def _ec2(self): return self._client("ec2", region=self.finding.region)
+    """Revoke only the 0.0.0.0/0 rules for ports 22/3389; leave other rules."""
+
+    def _ec2(self):
+        return self._client("ec2", region=self.finding.region)
 
     def _open_admin_rules(self):
-        sg = self._ec2().describe_security_groups(GroupIds=[self.resource_id])["SecurityGroups"][0]
+        sg = self._ec2().describe_security_groups(GroupIds=[self.resource_id])[
+            "SecurityGroups"
+        ][0]
         to_revoke = []
         for rule in sg.get("IpPermissions", []):
             fp, tp = rule.get("FromPort", 0), rule.get("ToPort", 0)
@@ -21,27 +29,42 @@ class SGRevokeOpenAdminPorts(BaseFixer):
                     if fp <= port <= tp:
                         for r in rule.get("IpRanges", []):
                             if r.get("CidrIp") in ("0.0.0.0/0",):
-                                to_revoke.append({
-                                    "IpProtocol": "tcp", "FromPort": fp, "ToPort": tp,
-                                    "IpRanges": [{"CidrIp": "0.0.0.0/0"}],
-                                })
+                                to_revoke.append(
+                                    {
+                                        "IpProtocol": "tcp",
+                                        "FromPort": fp,
+                                        "ToPort": tp,
+                                        "IpRanges": [{"CidrIp": "0.0.0.0/0"}],
+                                    }
+                                )
                         for r in rule.get("Ipv6Ranges", []):
                             if r.get("CidrIpv6") == "::/0":
-                                to_revoke.append({
-                                    "IpProtocol": "tcp", "FromPort": fp, "ToPort": tp,
-                                    "Ipv6Ranges": [{"CidrIpv6": "::/0"}],
-                                })
+                                to_revoke.append(
+                                    {
+                                        "IpProtocol": "tcp",
+                                        "FromPort": fp,
+                                        "ToPort": tp,
+                                        "Ipv6Ranges": [{"CidrIpv6": "::/0"}],
+                                    }
+                                )
         return to_revoke
 
     def plan_diff(self):
         rules = self._open_admin_rules()
-        return {"open_admin_rules": rules}, {"open_admin_rules": []}, \
-               [f"SSH/RDP 0.0.0.0/0 rules will be revoked from SG {self.resource_id}.",
+        return (
+            {"open_admin_rules": rules},
+            {"open_admin_rules": []},
+            [
+                f"SSH/RDP 0.0.0.0/0 rules will be revoked from SG {self.resource_id}.",
                 "Connected sessions from public IPs will be interrupted.",
-                "Ensure a bastion host or VPN is in place before applying."]
+                "Ensure a bastion host or VPN is in place before applying.",
+            ],
+        )
 
     def snapshot_current(self):
-        sg = self._ec2().describe_security_groups(GroupIds=[self.resource_id])["SecurityGroups"][0]
+        sg = self._ec2().describe_security_groups(GroupIds=[self.resource_id])[
+            "SecurityGroups"
+        ][0]
         return {"IpPermissions": sg.get("IpPermissions", [])}
 
     def apply(self):
@@ -71,13 +94,20 @@ class SGRevokeOpenAdminPorts(BaseFixer):
 
 
 class EBSEnableDefaultEncryption(BaseFixer):
-    """Tier 2 — only affects new volumes; existing unencrypted volumes are not changed."""
-    def _ec2(self): return self._client("ec2", region=self.finding.region)
+    """Tier 2: affects new volumes only; existing volumes are unchanged."""
+
+    def _ec2(self):
+        return self._client("ec2", region=self.finding.region)
 
     def plan_diff(self):
-        return {"EbsEncryptionByDefault": False}, {"EbsEncryptionByDefault": True}, \
-               ["All new EBS volumes in this region will be encrypted by default.",
-                "Existing unencrypted volumes are NOT changed."]
+        return (
+            {"EbsEncryptionByDefault": False},
+            {"EbsEncryptionByDefault": True},
+            [
+                "All new EBS volumes in this region will be encrypted by default.",
+                "Existing unencrypted volumes are NOT changed.",
+            ],
+        )
 
     def snapshot_current(self):
         resp = self._ec2().get_ebs_encryption_by_default()
@@ -87,7 +117,11 @@ class EBSEnableDefaultEncryption(BaseFixer):
         self._ec2().enable_ebs_encryption_by_default()
 
     def verify(self):
-        return self._ec2().get_ebs_encryption_by_default().get("EbsEncryptionByDefault", False)
+        return (
+            self._ec2()
+            .get_ebs_encryption_by_default()
+            .get("EbsEncryptionByDefault", False)
+        )
 
     def rollback(self, snapshot: dict[str, Any]):
         if not snapshot.get("EbsEncryptionByDefault", True):

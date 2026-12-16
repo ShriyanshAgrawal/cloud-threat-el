@@ -1,7 +1,8 @@
 """Approval management — record and validate human approvals."""
+
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from mscan.audit.hashchain import append_audit
@@ -12,8 +13,9 @@ from mscan.db.repo import _session
 APPROVAL_TTL_MINUTES = 30
 
 
-def approve_plan(plan_id: str, approver: str, notes: str = "",
-                 impact_acknowledged: bool = False) -> Approval:
+def approve_plan(
+    plan_id: str, approver: str, notes: str = "", impact_acknowledged: bool = False
+) -> Approval:
     """
     Record a human approval for a plan.
 
@@ -31,7 +33,7 @@ def approve_plan(plan_id: str, approver: str, notes: str = "",
                 "Tier-2 plan requires impact_acknowledged=True before approval"
             )
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         plan.state = "APPROVED"
         plan.approved_by = approver
         plan.approved_at = now
@@ -50,8 +52,13 @@ def approve_plan(plan_id: str, approver: str, notes: str = "",
         s.commit()
         s.refresh(approval)
 
-    append_audit("RemediationPlan", plan_id, "APPROVED",
-                 approver, {"notes": notes, "impact_acknowledged": impact_acknowledged})
+    append_audit(
+        "RemediationPlan",
+        plan_id,
+        "APPROVED",
+        approver,
+        {"notes": notes, "impact_acknowledged": impact_acknowledged},
+    )
     return approval
 
 
@@ -64,8 +71,7 @@ def reject_plan(plan_id: str, approver: str, notes: str = "") -> None:
         plan.state = "REJECTED"
         s.commit()
 
-    append_audit("RemediationPlan", plan_id, "REJECTED",
-                 approver, {"notes": notes})
+    append_audit("RemediationPlan", plan_id, "REJECTED", approver, {"notes": notes})
 
 
 def assert_approved(plan: RemediationPlanRow) -> None:
@@ -75,18 +81,16 @@ def assert_approved(plan: RemediationPlanRow) -> None:
     Called by the executor before every apply().
     """
     if plan.state != "APPROVED":
-        raise ApprovalError(
-            f"Plan {plan.id} is in state '{plan.state}', not APPROVED."
-        )
+        raise ApprovalError(f"Plan {plan.id} is in state '{plan.state}', not APPROVED.")
     if plan.approved_at is None:
         raise ApprovalError(f"Plan {plan.id} has no approval timestamp.")
 
     approved_at = plan.approved_at
     if approved_at.tzinfo is None:
-        approved_at = approved_at.replace(tzinfo=timezone.utc)
+        approved_at = approved_at.replace(tzinfo=UTC)
 
     expiry = approved_at + timedelta(minutes=APPROVAL_TTL_MINUTES)
-    if datetime.now(timezone.utc) > expiry:
+    if datetime.now(UTC) > expiry:
         raise ApprovalError(
             f"Approval for plan {plan.id} expired at {expiry.isoformat()}."
         )

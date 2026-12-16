@@ -12,16 +12,19 @@ Criticality:      1.5 if tag data-class=sensitive, else 1.0
 ERROR and NA results are excluded from both numerator and denominator
 but counted in coverage stats.
 """
+
 from __future__ import annotations
-from typing import Any, Dict, List
+
+from typing import Any
+
 from mscan.core.models import CheckResult, Status
 
-SEVERITY_WEIGHTS: Dict[str, float] = {
+SEVERITY_WEIGHTS: dict[str, float] = {
     "CRITICAL": 10.0,
-    "HIGH":     7.0,
-    "MEDIUM":   4.0,
-    "LOW":      1.0,
-    "INFO":     0.0,
+    "HIGH": 7.0,
+    "MEDIUM": 4.0,
+    "LOW": 1.0,
+    "INFO": 0.0,
 }
 
 
@@ -32,7 +35,7 @@ def _penalty(result: CheckResult) -> float:
     return weight * exposure * critical
 
 
-def compute_posture_score(results: List[CheckResult]) -> Dict[str, Any]:
+def compute_posture_score(results: list[CheckResult]) -> dict[str, Any]:
     """
     Compute the posture score and return it with a full breakdown.
 
@@ -47,12 +50,12 @@ def compute_posture_score(results: List[CheckResult]) -> Dict[str, Any]:
       breakdown         : dict for storage in score_history
     """
     fail_penalty = 0.0
-    max_penalty  = 0.0
+    max_penalty = 0.0
     errors = nas = passes = fails = 0
 
-    by_service: Dict[str, Dict[str, int]] = {}
-    by_section: Dict[str, Dict[str, int]] = {}
-    contributors: List[Dict[str, Any]] = []
+    by_service: dict[str, dict[str, int]] = {}
+    by_section: dict[str, dict[str, int]] = {}
+    contributors: list[dict[str, Any]] = []
 
     for r in results:
         if r.status == Status.ERROR:
@@ -72,24 +75,30 @@ def compute_posture_score(results: List[CheckResult]) -> Dict[str, Any]:
         if r.status == Status.FAIL:
             fails += 1
             fail_penalty += p
-            max_penalty  += p
+            max_penalty += p
             by_service[svc]["fail"] += 1
             by_section[sec]["fail"] += 1
-            contributors.append({
-                "check_id":    r.check_id,
-                "resource_id": r.resource_id,
-                "service":     r.service,
-                "severity":    r.severity.value,
-                "penalty":     round(p, 3),
-                "region":      r.region,
-            })
+            contributors.append(
+                {
+                    "check_id": r.check_id,
+                    "resource_id": r.resource_id,
+                    "service": r.service,
+                    "severity": r.severity.value,
+                    "penalty": round(p, 3),
+                    "region": r.region,
+                }
+            )
         else:  # PASS
             passes += 1
             max_penalty += p
             by_service[svc]["pass"] += 1
             by_section[sec]["pass"] += 1
 
-    score = 0.0 if max_penalty == 0 else max(0.0, min(100.0, 100 * (1 - fail_penalty / max_penalty)))
+    score = (
+        0.0
+        if max_penalty == 0
+        else max(0.0, min(100.0, 100 * (1 - fail_penalty / max_penalty)))
+    )
     score = round(score, 1)
 
     # Compliance % per service and CIS section
@@ -101,42 +110,52 @@ def compute_posture_score(results: List[CheckResult]) -> Dict[str, Any]:
 
     breakdown = {
         "fail_penalty": round(fail_penalty, 3),
-        "max_penalty":  round(max_penalty, 3),
-        "by_service":   by_service,
+        "max_penalty": round(max_penalty, 3),
+        "by_service": by_service,
         "by_cis_section": by_section,
     }
 
     return {
-        "posture_score":    score,
-        "fail_penalty":     round(fail_penalty, 3),
-        "max_penalty":      round(max_penalty, 3),
-        "by_service":       by_service,
-        "by_cis_section":   by_section,
+        "posture_score": score,
+        "fail_penalty": round(fail_penalty, 3),
+        "max_penalty": round(max_penalty, 3),
+        "by_service": by_service,
+        "by_cis_section": by_section,
         "top_contributors": top10,
         "coverage": {
             "total": passes + fails + errors + nas,
-            "pass":  passes,
-            "fail":  fails,
+            "pass": passes,
+            "fail": fails,
             "error": errors,
-            "na":    nas,
+            "na": nas,
         },
         "breakdown": breakdown,
     }
 
 
-def explain_score(scan_id: str) -> Dict[str, Any]:
-    """Load a scan's results from the DB and return the posture score with explanation."""
+def explain_score(scan_id: str) -> dict[str, Any]:
+    """Load a scan from the DB and return its posture score with explanation."""
+    from mscan.core.models import CheckResult as CR
+    from mscan.core.models import Exposure
+    from mscan.core.models import Severity as Sev
+    from mscan.core.models import Status as S
     from mscan.db.repo import get_findings
-    from mscan.core.models import CheckResult as CR, Status as S, Severity as Sev, Exposure
 
     rows = get_findings(scan_id)
     results = [
         CR(
-            check_id=r.check_id, service=r.service, region=r.region,
-            resource_id=r.resource_id, resource_arn=r.resource_arn or "",
-            status=S(r.status), severity=Sev(r.severity),
-            cis_control=r.cis_control or "TBD", cis_section=r.cis_section or "TBD",
-            title=r.title, evidence=r.evidence or {}, tags=r.tags or {},
+            check_id=r.check_id,
+            service=r.service,
+            region=r.region,
+            resource_id=r.resource_id,
+            resource_arn=r.resource_arn or "",
+            status=S(r.status),
+            severity=Sev(r.severity),
+            cis_control=r.cis_control or "TBD",
+            cis_section=r.cis_section or "TBD",
+            title=r.title,
+            evidence=r.evidence or {},
+            tags=r.tags or {},
             exposure=Exposure(**(r.exposure or {})),
         )
         for r in rows

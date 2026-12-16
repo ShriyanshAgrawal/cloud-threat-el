@@ -1,20 +1,31 @@
 """IAM security checks — 9 checks. Uses credential report for efficiency."""
+
 from __future__ import annotations
-import csv, io, json, time
+
+import csv
+import io
+import json
+import time
 from collections.abc import Iterator
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 from botocore.exceptions import ClientError
+
 from mscan.checks._base import cis
 from mscan.core.models import CheckResult, Severity, Status
 from mscan.core.registry import CheckContext, check
 
 _KEY_AGE_DAYS = 90
-_UNUSED_DAYS  = 45
+_UNUSED_DAYS = 45
 
-def _iam(ctx): return ctx.cached("iam", lambda: ctx.session.client("iam", region_name="us-east-1"))
+
+def _iam(ctx):
+    return ctx.cached("iam", lambda: ctx.session.client("iam", region_name="us-east-1"))
+
 
 def _cred_report(ctx) -> list[dict]:
     """Generate and cache the IAM credential report."""
+
     def _fetch():
         iam = _iam(ctx)
         for _ in range(10):
@@ -32,7 +43,9 @@ def _cred_report(ctx) -> list[dict]:
                 else:
                     raise
         return []
+
     return ctx.cached("cred_report", _fetch)
+
 
 def _age(ts_str: str) -> int | None:
     if not ts_str or ts_str in ("N/A", "no_information", "not_supported"):
@@ -40,10 +53,11 @@ def _age(ts_str: str) -> int | None:
     try:
         dt = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
         if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return (datetime.now(timezone.utc) - dt).days
+            dt = dt.replace(tzinfo=UTC)
+        return (datetime.now(UTC) - dt).days
     except ValueError:
         return None
+
 
 @check("iam.root_mfa", "iam", Severity.CRITICAL, scope="global")
 def _root_mfa(ctx: CheckContext) -> Iterator[CheckResult]:
@@ -52,12 +66,21 @@ def _root_mfa(ctx: CheckContext) -> Iterator[CheckResult]:
         if row.get("user") != "<root_account>":
             continue
         has_mfa = row.get("mfa_active", "false").lower() == "true"
-        yield CheckResult(check_id="iam.root_mfa", service="iam", region="global",
-            resource_id="root", status=Status.PASS if has_mfa else Status.FAIL,
-            severity=Severity.CRITICAL, cis_control=c, cis_section=sec,
-            title="Root account MFA", evidence={"mfa_active": has_mfa},
+        yield CheckResult(
+            check_id="iam.root_mfa",
+            service="iam",
+            region="global",
+            resource_id="root",
+            status=Status.PASS if has_mfa else Status.FAIL,
+            severity=Severity.CRITICAL,
+            cis_control=c,
+            cis_section=sec,
+            title="Root account MFA",
+            evidence={"mfa_active": has_mfa},
             explanation="" if has_mfa else "Root account has no MFA device.",
-            remediation_text="Enable MFA on the root account immediately.")
+            remediation_text="Enable MFA on the root account immediately.",
+        )
+
 
 @check("iam.root_no_access_keys", "iam", Severity.CRITICAL, scope="global")
 def _root_keys(ctx: CheckContext) -> Iterator[CheckResult]:
@@ -68,12 +91,21 @@ def _root_keys(ctx: CheckContext) -> Iterator[CheckResult]:
         key1 = row.get("access_key_1_active", "false").lower() == "true"
         key2 = row.get("access_key_2_active", "false").lower() == "true"
         has_keys = key1 or key2
-        yield CheckResult(check_id="iam.root_no_access_keys", service="iam", region="global",
-            resource_id="root", status=Status.FAIL if has_keys else Status.PASS,
-            severity=Severity.CRITICAL, cis_control=c, cis_section=sec,
-            title="Root account access keys", evidence={"key1_active": key1, "key2_active": key2},
+        yield CheckResult(
+            check_id="iam.root_no_access_keys",
+            service="iam",
+            region="global",
+            resource_id="root",
+            status=Status.FAIL if has_keys else Status.PASS,
+            severity=Severity.CRITICAL,
+            cis_control=c,
+            cis_section=sec,
+            title="Root account access keys",
+            evidence={"key1_active": key1, "key2_active": key2},
             explanation="Root account has active access keys." if has_keys else "",
-            remediation_text="Delete all root account access keys.")
+            remediation_text="Delete all root account access keys.",
+        )
+
 
 @check("iam.root_last_used", "iam", Severity.HIGH, scope="global")
 def _root_used(ctx: CheckContext) -> Iterator[CheckResult]:
@@ -84,13 +116,21 @@ def _root_used(ctx: CheckContext) -> Iterator[CheckResult]:
         last = row.get("password_last_used", "N/A")
         age = _age(last)
         used_recently = age is not None and age < 30
-        yield CheckResult(check_id="iam.root_last_used", service="iam", region="global",
-            resource_id="root", status=Status.FAIL if used_recently else Status.PASS,
-            severity=Severity.HIGH, cis_control=c, cis_section=sec,
+        yield CheckResult(
+            check_id="iam.root_last_used",
+            service="iam",
+            region="global",
+            resource_id="root",
+            status=Status.FAIL if used_recently else Status.PASS,
+            severity=Severity.HIGH,
+            cis_control=c,
+            cis_section=sec,
             title="Root account not used recently",
             evidence={"last_used": last, "days_ago": age},
             explanation=f"Root account used {age} days ago." if used_recently else "",
-            remediation_text="Use IAM roles instead of the root account for all tasks.")
+            remediation_text="Use IAM roles instead of the root account for all tasks.",
+        )
+
 
 @check("iam.user_mfa", "iam", Severity.HIGH, scope="global")
 def _user_mfa(ctx: CheckContext) -> Iterator[CheckResult]:
@@ -101,19 +141,36 @@ def _user_mfa(ctx: CheckContext) -> Iterator[CheckResult]:
             continue
         # Only check users who have console (password) access — fixes defect (c)
         if row.get("password_enabled", "false").lower() != "true":
-            yield CheckResult(check_id="iam.user_mfa", service="iam", region="global",
-                resource_id=row["user"], status=Status.NA, severity=Severity.HIGH,
-                cis_control=c, cis_section=sec, title="IAM user MFA (no console access)",
+            yield CheckResult(
+                check_id="iam.user_mfa",
+                service="iam",
+                region="global",
+                resource_id=row["user"],
+                status=Status.NA,
+                severity=Severity.HIGH,
+                cis_control=c,
+                cis_section=sec,
+                title="IAM user MFA (no console access)",
                 evidence={"user": row["user"], "password_enabled": False},
-                explanation="User has no console password; MFA check not applicable.")
+                explanation="User has no console password; MFA check not applicable.",
+            )
             continue
         has_mfa = row.get("mfa_active", "false").lower() == "true"
-        yield CheckResult(check_id="iam.user_mfa", service="iam", region="global",
-            resource_id=row["user"], status=Status.PASS if has_mfa else Status.FAIL,
-            severity=Severity.HIGH, cis_control=c, cis_section=sec,
-            title="IAM user MFA", evidence={"user": row["user"], "mfa_active": has_mfa},
+        yield CheckResult(
+            check_id="iam.user_mfa",
+            service="iam",
+            region="global",
+            resource_id=row["user"],
+            status=Status.PASS if has_mfa else Status.FAIL,
+            severity=Severity.HIGH,
+            cis_control=c,
+            cis_section=sec,
+            title="IAM user MFA",
+            evidence={"user": row["user"], "mfa_active": has_mfa},
             explanation="" if has_mfa else f"Console user '{row['user']}' has no MFA.",
-            remediation_text="Enable MFA for all console users.")
+            remediation_text="Enable MFA for all console users.",
+        )
+
 
 @check("iam.access_key_rotation", "iam", Severity.MEDIUM, scope="global")
 def _key_rotation(ctx: CheckContext) -> Iterator[CheckResult]:
@@ -129,14 +186,27 @@ def _key_rotation(ctx: CheckContext) -> Iterator[CheckResult]:
             if age is None:
                 continue
             old = age > _KEY_AGE_DAYS
-            yield CheckResult(check_id="iam.access_key_rotation", service="iam", region="global",
+            yield CheckResult(
+                check_id="iam.access_key_rotation",
+                service="iam",
+                region="global",
                 resource_id=f"{row['user']}/key{key_num}",
                 status=Status.FAIL if old else Status.PASS,
-                severity=Severity.MEDIUM, cis_control=c, cis_section=sec,
+                severity=Severity.MEDIUM,
+                cis_control=c,
+                cis_section=sec,
                 title=f"IAM access key rotation (key {key_num})",
-                evidence={"user": row["user"], "age_days": age, "threshold": _KEY_AGE_DAYS},
-                explanation=f"Key {key_num} for '{row['user']}' is {age} days old." if old else "",
-                remediation_text=f"Rotate access keys every {_KEY_AGE_DAYS} days.")
+                evidence={
+                    "user": row["user"],
+                    "age_days": age,
+                    "threshold": _KEY_AGE_DAYS,
+                },
+                explanation=f"Key {key_num} for '{row['user']}' is {age} days old."
+                if old
+                else "",
+                remediation_text=f"Rotate access keys every {_KEY_AGE_DAYS} days.",
+            )
+
 
 @check("iam.unused_credentials", "iam", Severity.MEDIUM, scope="global")
 def _unused(ctx: CheckContext) -> Iterator[CheckResult]:
@@ -148,15 +218,31 @@ def _unused(ctx: CheckContext) -> Iterator[CheckResult]:
         age = _age(last)
         stale = age is not None and age > _UNUSED_DAYS
         if row.get("password_enabled", "false").lower() == "true":
-            yield CheckResult(check_id="iam.unused_credentials", service="iam", region="global",
-                resource_id=row["user"], status=Status.FAIL if stale else Status.PASS,
-                severity=Severity.MEDIUM, cis_control=c, cis_section=sec,
+            yield CheckResult(
+                check_id="iam.unused_credentials",
+                service="iam",
+                region="global",
+                resource_id=row["user"],
+                status=Status.FAIL if stale else Status.PASS,
+                severity=Severity.MEDIUM,
+                cis_control=c,
+                cis_section=sec,
                 title="IAM unused credentials",
                 evidence={"user": row["user"], "days_since_use": age},
                 explanation=f"Credentials unused for {age} days." if stale else "",
-                remediation_text="Disable or delete credentials unused for more than 45 days.")
+                remediation_text=(
+                    "Disable or delete credentials unused for more than 45 days."
+                ),
+            )
 
-@check("iam.password_policy", "iam", Severity.MEDIUM, scope="global", fixer_id="iam_password_policy_update")
+
+@check(
+    "iam.password_policy",
+    "iam",
+    Severity.MEDIUM,
+    scope="global",
+    fixer_id="iam_password_policy_update",
+)
 def _pw_policy(ctx: CheckContext) -> Iterator[CheckResult]:
     c, sec = cis("iam.password_policy")
     iam = _iam(ctx)
@@ -164,7 +250,9 @@ def _pw_policy(ctx: CheckContext) -> Iterator[CheckResult]:
         pol = iam.get_account_password_policy()["PasswordPolicy"]
         issues = []
         if int(pol.get("MinimumPasswordLength", 0)) < 14:
-            issues.append(f"MinimumPasswordLength={pol.get('MinimumPasswordLength')} (need ≥14)")
+            issues.append(
+                f"MinimumPasswordLength={pol.get('MinimumPasswordLength')} (need ≥14)"
+            )
         if not pol.get("RequireUppercaseCharacters"):
             issues.append("RequireUppercaseCharacters=false")
         if not pol.get("RequireLowercaseCharacters"):
@@ -177,23 +265,43 @@ def _pw_policy(ctx: CheckContext) -> Iterator[CheckResult]:
             issues.append("PasswordReusePrevention not set")
         if not pol.get("ExpirePasswords"):
             issues.append("ExpirePasswords=false")
-        yield CheckResult(check_id="iam.password_policy", service="iam", region="global",
-            resource_id="account", status=Status.PASS if not issues else Status.FAIL,
-            severity=Severity.MEDIUM, cis_control=c, cis_section=sec,
-            title="IAM password policy", evidence={"policy": pol, "issues": issues},
+        yield CheckResult(
+            check_id="iam.password_policy",
+            service="iam",
+            region="global",
+            resource_id="account",
+            status=Status.PASS if not issues else Status.FAIL,
+            severity=Severity.MEDIUM,
+            cis_control=c,
+            cis_section=sec,
+            title="IAM password policy",
+            evidence={"policy": pol, "issues": issues},
             explanation="; ".join(issues) if issues else "",
             remediation_text="Update account password policy to CIS requirements.",
-            auto_fixable=bool(issues), fixer_id="iam_password_policy_update" if issues else None)
+            auto_fixable=bool(issues),
+            fixer_id="iam_password_policy_update" if issues else None,
+        )
     except ClientError as exc:
         if exc.response["Error"]["Code"] == "NoSuchEntity":
-            yield CheckResult(check_id="iam.password_policy", service="iam", region="global",
-                resource_id="account", status=Status.FAIL, severity=Severity.HIGH,
-                cis_control=c, cis_section=sec, title="No IAM password policy configured",
-                evidence={}, explanation="No account password policy is set.",
+            yield CheckResult(
+                check_id="iam.password_policy",
+                service="iam",
+                region="global",
+                resource_id="account",
+                status=Status.FAIL,
+                severity=Severity.HIGH,
+                cis_control=c,
+                cis_section=sec,
+                title="No IAM password policy configured",
+                evidence={},
+                explanation="No account password policy is set.",
                 remediation_text="Configure an account-level IAM password policy.",
-                auto_fixable=True, fixer_id="iam_password_policy_update")
+                auto_fixable=True,
+                fixer_id="iam_password_policy_update",
+            )
         else:
             raise
+
 
 @check("iam.no_admin_on_user", "iam", Severity.HIGH, scope="global")
 def _admin_on_user(ctx: CheckContext) -> Iterator[CheckResult]:
@@ -203,15 +311,29 @@ def _admin_on_user(ctx: CheckContext) -> Iterator[CheckResult]:
     for page in pager.paginate():
         for user in page.get("Users", []):
             uname = user["UserName"]
-            attached = iam.list_attached_user_policies(UserName=uname)["AttachedPolicies"]
-            admin = [p for p in attached if "AdministratorAccess" in p.get("PolicyArn", "")]
-            yield CheckResult(check_id="iam.no_admin_on_user", service="iam", region="global",
-                resource_id=uname, status=Status.FAIL if admin else Status.PASS,
-                severity=Severity.HIGH, cis_control=c, cis_section=sec,
+            attached = iam.list_attached_user_policies(UserName=uname)[
+                "AttachedPolicies"
+            ]
+            admin = [
+                p for p in attached if "AdministratorAccess" in p.get("PolicyArn", "")
+            ]
+            yield CheckResult(
+                check_id="iam.no_admin_on_user",
+                service="iam",
+                region="global",
+                resource_id=uname,
+                status=Status.FAIL if admin else Status.PASS,
+                severity=Severity.HIGH,
+                cis_control=c,
+                cis_section=sec,
                 title="IAM user has AdministratorAccess directly attached",
                 evidence={"admin_policies": [p["PolicyArn"] for p in admin]},
-                explanation=f"'{uname}' has AdministratorAccess attached." if admin else "",
-                remediation_text="Replace AdministratorAccess with scoped policies.")
+                explanation=f"'{uname}' has AdministratorAccess attached."
+                if admin
+                else "",
+                remediation_text="Replace AdministratorAccess with scoped policies.",
+            )
+
 
 @check("iam.no_star_star_policy", "iam", Severity.CRITICAL, scope="global")
 def _star_star(ctx: CheckContext) -> Iterator[CheckResult]:
@@ -222,7 +344,9 @@ def _star_star(ctx: CheckContext) -> Iterator[CheckResult]:
         for pol in page.get("Policies", []):
             arn = pol["PolicyArn"]
             version = iam.get_policy(PolicyArn=arn)["Policy"]["DefaultVersionId"]
-            doc = iam.get_policy_version(PolicyArn=arn, VersionId=version)["PolicyVersion"]["Document"]
+            doc = iam.get_policy_version(PolicyArn=arn, VersionId=version)[
+                "PolicyVersion"
+            ]["Document"]
             if isinstance(doc, str):
                 doc = json.loads(doc)
             star_star = any(
@@ -231,10 +355,17 @@ def _star_star(ctx: CheckContext) -> Iterator[CheckResult]:
                 and st.get("Resource") in ("*", ["*"])
                 for st in doc.get("Statement", [])
             )
-            yield CheckResult(check_id="iam.no_star_star_policy", service="iam", region="global",
-                resource_id=arn, status=Status.FAIL if star_star else Status.PASS,
-                severity=Severity.CRITICAL, cis_control=c, cis_section=sec,
+            yield CheckResult(
+                check_id="iam.no_star_star_policy",
+                service="iam",
+                region="global",
+                resource_id=arn,
+                status=Status.FAIL if star_star else Status.PASS,
+                severity=Severity.CRITICAL,
+                cis_control=c,
+                cis_section=sec,
                 title="IAM policy grants Action:* Resource:*",
                 evidence={"policy_arn": arn, "star_star": star_star},
                 explanation=f"Policy {arn} grants full admin." if star_star else "",
-                remediation_text="Replace wildcard policies with scoped permissions.")
+                remediation_text="Replace wildcard policies with scoped permissions.",
+            )

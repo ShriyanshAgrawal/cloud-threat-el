@@ -1,8 +1,9 @@
-"""Post-fix verifier — rescans the affected resource and marks VERIFIED or FAILED_VERIFY."""
+"""Post-fix verifier: rescan the resource, mark VERIFIED or FAILED_VERIFY."""
+
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import importlib
+from datetime import UTC, datetime
 
 from mscan.audit.hashchain import append_audit
 from mscan.core.errors import RemediationError
@@ -25,7 +26,9 @@ def verify_plan(plan_id: str, actor: str = "mscan") -> RemediationPlanRow:
     if plan is None:
         raise RemediationError(f"Plan {plan_id} not found")
     if plan.state != "EXECUTED":
-        raise RemediationError(f"Plan {plan_id} is in state {plan.state}; expected EXECUTED")
+        raise RemediationError(
+            f"Plan {plan_id} is in state {plan.state}; expected EXECUTED"
+        )
 
     finding = get_result_by_id(plan.finding_id)
     if finding is None:
@@ -33,8 +36,12 @@ def verify_plan(plan_id: str, actor: str = "mscan") -> RemediationPlanRow:
 
     # Load all check modules so the registry is populated
     for mod in [
-        "mscan.checks.s3", "mscan.checks.iam", "mscan.checks.ec2",
-        "mscan.checks.vpc", "mscan.checks.rds", "mscan.checks.cloudtrail",
+        "mscan.checks.s3",
+        "mscan.checks.iam",
+        "mscan.checks.ec2",
+        "mscan.checks.vpc",
+        "mscan.checks.rds",
+        "mscan.checks.cloudtrail",
     ]:
         try:
             importlib.import_module(mod)
@@ -42,19 +49,24 @@ def verify_plan(plan_id: str, actor: str = "mscan") -> RemediationPlanRow:
             pass
 
     session = get_scanner_session()
-    ctx     = CheckContext(session=session, region=finding.region)
+    ctx = CheckContext(session=session, region=finding.region)
 
     # Run the specific check
     metas = [m for m in registry.list_checks() if m.check_id == finding.check_id]
     if not metas:
         plan.state = "FAILED_VERIFY"
         save_plan(plan)
-        append_audit("RemediationPlan", plan_id, "FAILED_VERIFY", actor,
-                     {"reason": f"Check {finding.check_id} not found in registry"})
+        append_audit(
+            "RemediationPlan",
+            plan_id,
+            "FAILED_VERIFY",
+            actor,
+            {"reason": f"Check {finding.check_id} not found in registry"},
+        )
         return plan
 
     results = registry.run_check(metas[0], ctx, scan_id="verify")
-    target  = [r for r in results if r.resource_id == finding.resource_id]
+    target = [r for r in results if r.resource_id == finding.resource_id]
 
     verified = any(r.status.value == "PASS" for r in target)
 
@@ -68,10 +80,14 @@ def verify_plan(plan_id: str, actor: str = "mscan") -> RemediationPlanRow:
             if r.resource_id == finding.resource_id and r.status.value == "FAIL":
                 regressions.append({"check_id": r.check_id, "title": r.title})
 
-    plan.state       = "VERIFIED" if verified else "FAILED_VERIFY"
-    plan.verified_at = datetime.now(timezone.utc)
+    plan.state = "VERIFIED" if verified else "FAILED_VERIFY"
+    plan.verified_at = datetime.now(UTC)
     save_plan(plan)
-    append_audit("RemediationPlan", plan_id,
-                 "VERIFIED" if verified else "FAILED_VERIFY", actor,
-                 {"target_pass": verified, "regressions": regressions})
+    append_audit(
+        "RemediationPlan",
+        plan_id,
+        "VERIFIED" if verified else "FAILED_VERIFY",
+        actor,
+        {"target_pass": verified, "regressions": regressions},
+    )
     return plan

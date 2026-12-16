@@ -1,6 +1,9 @@
 """Shared helpers for check modules."""
+
 from __future__ import annotations
-import json, os
+
+import json
+import os
 
 
 def cis(check_id: str) -> tuple[str, str]:

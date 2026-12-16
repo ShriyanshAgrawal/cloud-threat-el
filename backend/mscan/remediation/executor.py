@@ -10,9 +10,10 @@ Enforces ALL five safety conditions before touching AWS:
 
 Uses ONLY the remediator session. Never imports the scanner session.
 """
+
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from mscan.audit.hashchain import append_audit
 from mscan.core.config import settings
@@ -24,14 +25,18 @@ from mscan.remediation.planner import _load_fixer
 from mscan.remediation.snapshot import save_snapshot
 
 
-def _check_safety(plan: RemediationPlanRow, finding,
-                  force: bool = False) -> None:
+def _check_safety(plan: RemediationPlanRow, finding, force: bool = False) -> None:
     """Raise SafetyError or ApprovalError if any safety condition is unmet."""
 
     # Condition 5 — tier 3 never executed
     if plan.risk_tier == 3:
-        append_audit("RemediationPlan", plan.id, "REFUSED_TIER3",
-                     "executor", {"fixer_id": plan.fixer_id})
+        append_audit(
+            "RemediationPlan",
+            plan.id,
+            "REFUSED_TIER3",
+            "executor",
+            {"fixer_id": plan.fixer_id},
+        )
         raise SafetyError(
             f"Plan {plan.id} is tier 3 (advisory only) and will never be executed."
         )
@@ -51,19 +56,22 @@ def _check_safety(plan: RemediationPlanRow, finding,
     # Condition 4b — not in protected list
     if resource_id in settings.protected_resource_list:
         raise SafetyError(
-            f"Resource '{resource_id}' is in PROTECTED_RESOURCES and cannot be modified."
+            f"Resource '{resource_id}' is in PROTECTED_RESOURCES "
+            "and cannot be modified."
         )
 
     # Condition 4c — not tagged mscan:ignore=true
     tags = finding.tags or {}
     if tags.get("mscan:ignore", "").lower() == "true":
         raise SafetyError(
-            f"Resource '{resource_id}' is tagged mscan:ignore=true and is excluded from remediation."
+            f"Resource '{resource_id}' is tagged mscan:ignore=true "
+            "and is excluded from remediation."
         )
 
 
-def execute_plan(plan_id: str, actor: str = "mscan",
-                 force: bool = False) -> RemediationPlanRow:
+def execute_plan(
+    plan_id: str, actor: str = "mscan", force: bool = False
+) -> RemediationPlanRow:
     """
     Execute an approved remediation plan.
 
@@ -87,18 +95,23 @@ def execute_plan(plan_id: str, actor: str = "mscan",
     # Condition 2 — snapshot immediately before apply
     try:
         snapshot_data = fixer.snapshot_current()
-        snapshot_ref  = save_snapshot(plan_id, snapshot_data)
+        snapshot_ref = save_snapshot(plan_id, snapshot_data)
         plan.snapshot_ref = snapshot_ref
         save_plan(plan)
     except Exception as exc:
         raise RemediationError(f"Snapshot failed: {exc}") from exc
 
     # Mark EXECUTING
-    plan.state      = "EXECUTING"
-    plan.executed_at = datetime.now(timezone.utc)
+    plan.state = "EXECUTING"
+    plan.executed_at = datetime.now(UTC)
     save_plan(plan)
-    append_audit("RemediationPlan", plan_id, "EXECUTING", actor,
-                 {"fixer_id": plan.fixer_id, "snapshot_ref": snapshot_ref})
+    append_audit(
+        "RemediationPlan",
+        plan_id,
+        "EXECUTING",
+        actor,
+        {"fixer_id": plan.fixer_id, "snapshot_ref": snapshot_ref},
+    )
 
     # Apply (uses remediator session internally via fixer)
     try:
@@ -106,8 +119,13 @@ def execute_plan(plan_id: str, actor: str = "mscan",
     except Exception as exc:
         plan.state = "FAILED"
         save_plan(plan)
-        append_audit("RemediationPlan", plan_id, "FAILED", actor,
-                     {"error": str(exc), "snapshot_ref": snapshot_ref})
+        append_audit(
+            "RemediationPlan",
+            plan_id,
+            "FAILED",
+            actor,
+            {"error": str(exc), "snapshot_ref": snapshot_ref},
+        )
         # Attempt automatic rollback
         try:
             rollback_plan(plan_id, actor=actor, reason=f"auto-rollback after: {exc}")
@@ -117,13 +135,15 @@ def execute_plan(plan_id: str, actor: str = "mscan",
 
     plan.state = "EXECUTED"
     save_plan(plan)
-    append_audit("RemediationPlan", plan_id, "EXECUTED", actor,
-                 {"fixer_id": plan.fixer_id})
+    append_audit(
+        "RemediationPlan", plan_id, "EXECUTED", actor, {"fixer_id": plan.fixer_id}
+    )
     return plan
 
 
-def rollback_plan(plan_id: str, actor: str = "mscan",
-                  reason: str = "manual rollback") -> RemediationPlanRow:
+def rollback_plan(
+    plan_id: str, actor: str = "mscan", reason: str = "manual rollback"
+) -> RemediationPlanRow:
     """Restore from snapshot and mark the plan ROLLED_BACK."""
     plan = get_plan(plan_id)
     if plan is None:
@@ -132,14 +152,20 @@ def rollback_plan(plan_id: str, actor: str = "mscan",
         raise RemediationError(f"Plan {plan_id} has no snapshot; cannot roll back")
 
     finding = get_result_by_id(plan.finding_id)
-    fixer   = _load_fixer(plan.fixer_id, finding)
+    fixer = _load_fixer(plan.fixer_id, finding)
 
     from mscan.remediation.snapshot import load_snapshot
+
     snapshot = load_snapshot(plan.snapshot_ref)
     fixer.rollback(snapshot)
 
     plan.state = "ROLLED_BACK"
     save_plan(plan)
-    append_audit("RemediationPlan", plan_id, "ROLLED_BACK", actor,
-                 {"reason": reason, "snapshot_ref": plan.snapshot_ref})
+    append_audit(
+        "RemediationPlan",
+        plan_id,
+        "ROLLED_BACK",
+        actor,
+        {"reason": reason, "snapshot_ref": plan.snapshot_ref},
+    )
     return plan

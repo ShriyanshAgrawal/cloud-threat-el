@@ -4,10 +4,10 @@ Shared pytest fixtures.
 IMPORTANT: These tests use moto to mock AWS calls.
 No real AWS account is ever contacted. No .env is read in tests.
 """
+
 import os
+
 import pytest
-import boto3
-from moto import mock_aws
 
 # Prevent any real AWS calls by ensuring test credentials are set
 os.environ.setdefault("AWS_ACCESS_KEY_ID", "testing")

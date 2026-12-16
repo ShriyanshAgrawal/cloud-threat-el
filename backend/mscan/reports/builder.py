@@ -1,25 +1,27 @@
 """HTML and PDF report builder."""
+
 from __future__ import annotations
-from datetime import datetime, timezone
+
+from datetime import UTC, datetime
 from pathlib import Path
 
 REPORT_DIR = Path("reports")
 
 
 def generate_report(scan_id: str, fmt: str = "html") -> str:
-    from mscan.db.repo import get_scan, get_findings, get_score_history
+    from mscan.db.repo import get_findings, get_scan, get_score_history
     from mscan.scoring.posture import explain_score
 
-    scan     = get_scan(scan_id)
+    scan = get_scan(scan_id)
     findings = get_findings(scan_id)
-    score    = explain_score(scan_id)
-    fails    = [f for f in findings if f.status == "FAIL"]
-    history  = get_score_history()
+    score = explain_score(scan_id)
+    fails = [f for f in findings if f.status == "FAIL"]
+    history = get_score_history()
 
     # Score before (previous scan)
     scores = [(r.scan_id, r.score) for r in history]
     before = None
-    for i, (sid, s) in enumerate(scores):
+    for i, (sid, _s) in enumerate(scores):
         if sid == scan_id and i > 0:
             before = scores[i - 1][1]
 
@@ -34,6 +36,7 @@ def generate_report(scan_id: str, fmt: str = "html") -> str:
         try:
             from reportlab.lib.pagesizes import letter
             from reportlab.pdfgen import canvas
+
             c = canvas.Canvas(str(path), pagesize=letter)
             c.setFont("Helvetica-Bold", 16)
             c.drawString(72, 750, "AWS Misconfiguration Scanner Report")
@@ -47,7 +50,9 @@ def generate_report(scan_id: str, fmt: str = "html") -> str:
             y -= 18
             c.setFont("Helvetica", 9)
             for f in fails[:20]:
-                c.drawString(80, y, f"[{f.severity}] {f.check_id}: {f.resource_id[:60]}")
+                c.drawString(
+                    80, y, f"[{f.severity}] {f.check_id}: {f.resource_id[:60]}"
+                )
                 y -= 14
                 if y < 100:
                     c.showPage()
@@ -85,18 +90,19 @@ def _render_html(scan, fails, score, before_score) -> str:
 <meta charset="utf-8"><title>mscan Report</title>
 <style>body{{font-family:Arial,sans-serif;margin:40px;background:#f9f9f9;}}
 h1{{color:#1a3c5e;}} table{{border-collapse:collapse;width:100%;margin:20px 0;}}
-th,td{{border:1px solid #ccc;padding:8px;text-align:left;}} th{{background:#1a3c5e;color:#fff;}}
+th,td{{border:1px solid #ccc;padding:8px;text-align:left;}}
+    th{{background:#1a3c5e;color:#fff;}}
 .score{{font-size:48px;font-weight:bold;color:#2563eb;}}
 .fail{{color:#dc2626;}} .pass{{color:#16a34a;}}</style></head><body>
 <h1>AWS Misconfiguration Scanner Report</h1>
-<p>Scan ID: <code>{getattr(scan,'id','N/A')}</code> &mdash;
-   Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}</p>
-<div class="score">{score['posture_score']}</div>
+<p>Scan ID: <code>{getattr(scan, "id", "N/A")}</code> &mdash;
+   Generated: {datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")}</p>
+<div class="score">{score["posture_score"]}</div>
 <p>Posture Score / 100 {delta}</p>
 <h2>Summary</h2>
-<p>FAIL: <span class="fail">{score['coverage']['fail']}</span> |
-   PASS: <span class="pass">{score['coverage']['pass']}</span> |
-   ERROR: {score['coverage']['error']} | NA: {score['coverage']['na']}</p>
+<p>FAIL: <span class="fail">{score["coverage"]["fail"]}</span> |
+   PASS: <span class="pass">{score["coverage"]["pass"]}</span> |
+   ERROR: {score["coverage"]["error"]} | NA: {score["coverage"]["na"]}</p>
 <h2>Compliance by Service</h2>
 <table><tr><th>Service</th><th>Pass</th><th>Fail</th><th>Compliance</th></tr>
 {svc_rows}</table>

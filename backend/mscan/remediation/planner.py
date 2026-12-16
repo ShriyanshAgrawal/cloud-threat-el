@@ -5,9 +5,10 @@ No AWS writes happen here. The planner only reads the current config,
 computes a before/after diff, determines the risk tier, and estimates
 the blast radius.
 """
+
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 from mscan.audit.hashchain import append_audit
@@ -18,28 +19,29 @@ from mscan.db.repo import get_result_by_id, save_plan
 # Map fixer_id → risk tier
 FIXER_TIERS: dict[str, int] = {
     # Tier 1 — safe, reversible config changes
-    "s3_block_public_access":           1,
-    "s3_enable_versioning":             1,
-    "s3_enable_default_encryption":     1,
-    "s3_enforce_tls_policy":            1,
-    "cloudtrail_start_logging":         1,
+    "s3_block_public_access": 1,
+    "s3_enable_versioning": 1,
+    "s3_enable_default_encryption": 1,
+    "s3_enforce_tls_policy": 1,
+    "cloudtrail_start_logging": 1,
     "cloudtrail_enable_log_validation": 1,
-    "iam_password_policy_update":       1,
-    "rds_enable_backup_retention":      1,
+    "iam_password_policy_update": 1,
+    "rds_enable_backup_retention": 1,
     # Tier 2 — may disrupt workloads
-    "sg_revoke_open_admin_ports":       2,
-    "rds_disable_public_access":        2,
-    "ebs_enable_default_encryption":    2,
+    "sg_revoke_open_admin_ports": 2,
+    "rds_disable_public_access": 2,
+    "ebs_enable_default_encryption": 2,
     # Tier 3 — advisory only, never executed
-    "iam_remove_admin_policy":          3,
-    "iam_delete_access_key":            3,
-    "iam_enforce_root_mfa":             3,
-    "ec2_enforce_imdsv2":               3,
+    "iam_remove_admin_policy": 3,
+    "iam_delete_access_key": 3,
+    "iam_enforce_root_mfa": 3,
+    "ec2_enforce_imdsv2": 3,
 }
 
 
-def create_plan(finding_id: str, created_by: str = "mscan",
-                override: bool = False) -> RemediationPlanRow:
+def create_plan(
+    finding_id: str, created_by: str = "mscan", override: bool = False
+) -> RemediationPlanRow:
     """
     Create a RemediationPlan for a FAIL finding.
 
@@ -52,7 +54,8 @@ def create_plan(finding_id: str, created_by: str = "mscan",
         raise RemediationError(f"Finding {finding_id} not found")
     if finding.status != "FAIL":
         raise RemediationError(
-            f"Finding {finding_id} has status {finding.status}; only FAIL findings can be remediated"
+            f"Finding {finding_id} has status {finding.status}; "
+            "only FAIL findings can be remediated"
         )
     fixer_id = finding.fixer_id
     if not fixer_id:
@@ -75,18 +78,28 @@ def create_plan(finding_id: str, created_by: str = "mscan",
         diff={"before": diff_before, "after": diff_after},
         blast_radius=blast_radius,
         created_by=created_by,
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
     )
     save_plan(plan)
-    append_audit("RemediationPlan", plan.id, "PLANNED", created_by,
-                 {"finding_id": finding_id, "fixer_id": fixer_id,
-                  "risk_tier": risk_tier, "diff": plan.diff})
+    append_audit(
+        "RemediationPlan",
+        plan.id,
+        "PLANNED",
+        created_by,
+        {
+            "finding_id": finding_id,
+            "fixer_id": fixer_id,
+            "risk_tier": risk_tier,
+            "diff": plan.diff,
+        },
+    )
     return plan
 
 
 def _load_fixer(fixer_id: str, finding: CheckResultRow):
     """Import and instantiate the correct fixer class."""
     from mscan.remediation.fixers import FIXER_REGISTRY
+
     cls = FIXER_REGISTRY.get(fixer_id)
     if cls is None:
         raise RemediationError(f"No fixer class registered for '{fixer_id}'")

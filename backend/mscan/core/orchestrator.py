@@ -1,11 +1,11 @@
 """Scan orchestrator — runs all registered checks across configured regions."""
+
 from __future__ import annotations
 
 import importlib
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
-from typing import List, Optional
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import boto3
@@ -34,7 +34,7 @@ def _load_checks() -> None:
             print(f"[mscan] WARNING: could not import {mod}: {exc}")
 
 
-def _resolve_regions(requested: Optional[List[str]], session: boto3.Session) -> List[str]:
+def _resolve_regions(requested: list[str] | None, session: boto3.Session) -> list[str]:
     if requested:
         return requested
     configured = settings.region_list
@@ -43,27 +43,31 @@ def _resolve_regions(requested: Optional[List[str]], session: boto3.Session) -> 
     try:
         ec2 = session.client("ec2", region_name="us-east-1")
         resp = ec2.describe_regions(
-            Filters=[{"Name": "opt-in-status",
-                       "Values": ["opt-in-not-required", "opted-in"]}]
+            Filters=[
+                {"Name": "opt-in-status", "Values": ["opt-in-not-required", "opted-in"]}
+            ]
         )
         return [r["RegionName"] for r in resp["Regions"]]
     except ClientError:
         return ["us-east-1"]
 
 
-def _run_region(region: str, services: Optional[List[str]],
-                scan_id: str, session: boto3.Session) -> List[CheckResult]:
+def _run_region(
+    region: str, services: list[str] | None, scan_id: str, session: boto3.Session
+) -> list[CheckResult]:
     metas = registry.list_checks(services=services, scope="regional")
     ctx = CheckContext(session=session, region=region)
-    results: List[CheckResult] = []
+    results: list[CheckResult] = []
     for meta in metas:
         results.extend(registry.run_check(meta, ctx, scan_id))
     return results
 
 
-def run_scan(services: Optional[List[str]] = None,
-             regions: Optional[List[str]] = None,
-             max_workers: int = 8) -> ScanSummary:
+def run_scan(
+    services: list[str] | None = None,
+    regions: list[str] | None = None,
+    max_workers: int = 8,
+) -> ScanSummary:
     """
     Execute all registered checks and persist results.
     Returns a ScanSummary with counts and timing.
@@ -75,14 +79,13 @@ def run_scan(services: Optional[List[str]] = None,
     t_start = time.perf_counter()
 
     resolved = _resolve_regions(regions, session)
-    all_results: List[CheckResult] = []
+    all_results: list[CheckResult] = []
 
     # Regional checks — parallel
     workers = min(max_workers, max(len(resolved), 1))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {
-            pool.submit(_run_region, r, services, scan_id, session): r
-            for r in resolved
+            pool.submit(_run_region, r, services, scan_id, session): r for r in resolved
         }
         for future in as_completed(futures):
             try:
@@ -100,8 +103,8 @@ def run_scan(services: Optional[List[str]] = None,
 
     summary = ScanSummary(
         scan_id=scan_id,
-        started_at=datetime.now(timezone.utc),
-        ended_at=datetime.now(timezone.utc),
+        started_at=datetime.now(UTC),
+        ended_at=datetime.now(UTC),
         services=services or sorted({r.service for r in all_results}),
         regions=resolved,
         total=len(all_results),
@@ -113,10 +116,12 @@ def run_scan(services: Optional[List[str]] = None,
     )
 
     from mscan.db.repo import save_results, save_scan, save_score
+
     save_scan(summary)
     save_results(all_results, scan_id)
 
     from mscan.scoring.posture import compute_posture_score
+
     score_result = compute_posture_score(all_results)
     save_score(scan_id, score_result["posture_score"], score_result.get("breakdown"))
 

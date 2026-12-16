@@ -1,5 +1,7 @@
-"""End-to-end: scan -> plan -> (refuse unapproved) -> approve -> execute -> verify -> rollback -> audit."""
+"""End-to-end: scan, plan, refuse unapproved, approve, execute, verify, roll back."""
+
 import os
+
 import boto3
 import pytest
 from moto import mock_aws
@@ -23,8 +25,15 @@ def pipeline(tmp_path, monkeypatch):
     monkeypatch.setattr(repo.settings, "db_url", f"sqlite:///{tmp_path / 'e2e.db'}")
     repo._engine = None
     monkeypatch.setattr(snap, "SNAPSHOT_DIR", tmp_path / "snapshots")
-    monkeypatch.setattr(ex, "settings", Settings(
-        _env_file=None, allowed_resource_prefixes="mscan-demo-", protected_resources=""))
+    monkeypatch.setattr(
+        ex,
+        "settings",
+        Settings(
+            _env_file=None,
+            allowed_resource_prefixes="mscan-demo-",
+            protected_resources="",
+        ),
+    )
     sess = boto3.Session(region_name="us-east-1")
     monkeypatch.setattr(fbase, "get_remediator_session", lambda: sess)
     monkeypatch.setattr("mscan.core.orchestrator.get_scanner_session", lambda: sess)
@@ -49,8 +58,11 @@ def test_full_remediation_flow(pipeline):
     summary = run_scan(services=["s3"], regions=["us-east-1"])
     assert summary.failed > 0
 
-    finding = next(f for f in get_findings(summary.scan_id, status="FAIL")
-                   if f.check_id == "s3.public_access_block" and f.resource_id == BUCKET)
+    finding = next(
+        f
+        for f in get_findings(summary.scan_id, status="FAIL")
+        if f.check_id == "s3.public_access_block" and f.resource_id == BUCKET
+    )
 
     plan = create_plan(finding.id, created_by="tester")
     assert plan.state == "PENDING_APPROVAL" and plan.risk_tier == 1

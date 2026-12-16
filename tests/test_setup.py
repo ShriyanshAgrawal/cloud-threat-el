@@ -50,5 +50,13 @@ def test_unwired_command_is_reported_by_help(
     result = CliRunner().invoke(app, ["--help"])
 
     assert result.exit_code == 0
-    for cmd in ("scan", "plan", "approve", "execute", "verify", "rollback", "audit-verify"):
+    for cmd in (
+        "scan",
+        "plan",
+        "approve",
+        "execute",
+        "verify",
+        "rollback",
+        "audit-verify",
+    ):
         assert cmd in result.output

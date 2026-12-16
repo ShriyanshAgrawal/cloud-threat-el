@@ -1,21 +1,27 @@
 """Database repository — single module that speaks SQL for the mscan scanner."""
+
 from __future__ import annotations
 
-from typing import List, Optional
 from uuid import uuid4
 
 from sqlalchemy import create_engine, select
 from sqlalchemy.engine import Engine
-from sqlalchemy.orm import Session as OrmSession, sessionmaker
+from sqlalchemy.orm import Session as OrmSession
+from sqlalchemy.orm import sessionmaker
 
 from mscan.core.config import settings
 from mscan.core.models import CheckResult, ScanSummary
 from mscan.db.models import (
-    AuditLog, Approval, Base, CheckResultRow,
-    RemediationPlanRow, Scan, ScoreHistory,
+    Approval,
+    AuditLog,
+    Base,
+    CheckResultRow,
+    RemediationPlanRow,
+    Scan,
+    ScoreHistory,
 )
 
-_engine: Optional[Engine] = None
+_engine: Engine | None = None
 
 
 def create_database_engine(db_url: str | None = None) -> Engine:
@@ -35,7 +41,8 @@ def create_tables(db_url: str | None = None) -> None:
 def get_session_factory(db_url: str | None = None) -> sessionmaker:
     return sessionmaker(
         bind=create_database_engine(db_url),
-        autoflush=False, expire_on_commit=False,
+        autoflush=False,
+        expire_on_commit=False,
     )
 
 
@@ -55,6 +62,7 @@ def _session() -> OrmSession:
 # Scans
 # ---------------------------------------------------------------------------
 
+
 def save_scan(summary: ScanSummary) -> None:
     with _session() as s:
         row = Scan(
@@ -68,12 +76,12 @@ def save_scan(summary: ScanSummary) -> None:
         s.commit()
 
 
-def get_scan(scan_id: str) -> Optional[Scan]:
+def get_scan(scan_id: str) -> Scan | None:
     with _session() as s:
         return s.get(Scan, scan_id)
 
 
-def list_scans() -> List[Scan]:
+def list_scans() -> list[Scan]:
     with _session() as s:
         return list(s.scalars(select(Scan).order_by(Scan.started_at.desc())))
 
@@ -82,7 +90,8 @@ def list_scans() -> List[Scan]:
 # Check results
 # ---------------------------------------------------------------------------
 
-def save_results(results: List[CheckResult], scan_id: str) -> None:
+
+def save_results(results: list[CheckResult], scan_id: str) -> None:
     with _session() as s:
         for r in results:
             row = CheckResultRow(
@@ -103,8 +112,10 @@ def save_results(results: List[CheckResult], scan_id: str) -> None:
                 remediation_text=r.remediation_text,
                 auto_fixable=r.auto_fixable,
                 fixer_id=r.fixer_id,
-                exposure={"internet_reachable": r.exposure.internet_reachable,
-                          "exposed_ports": r.exposure.exposed_ports},
+                exposure={
+                    "internet_reachable": r.exposure.internet_reachable,
+                    "exposed_ports": r.exposure.exposed_ports,
+                },
                 tags=r.tags,
                 timestamp=r.timestamp,
             )
@@ -112,8 +123,12 @@ def save_results(results: List[CheckResult], scan_id: str) -> None:
         s.commit()
 
 
-def get_findings(scan_id: str, severity: Optional[str] = None,
-                 service: Optional[str] = None, status: Optional[str] = None) -> List[CheckResultRow]:
+def get_findings(
+    scan_id: str,
+    severity: str | None = None,
+    service: str | None = None,
+    status: str | None = None,
+) -> list[CheckResultRow]:
     with _session() as s:
         q = select(CheckResultRow).where(CheckResultRow.scan_id == scan_id)
         if severity:
@@ -125,7 +140,7 @@ def get_findings(scan_id: str, severity: Optional[str] = None,
         return list(s.scalars(q))
 
 
-def get_result_by_id(result_id: str) -> Optional[CheckResultRow]:
+def get_result_by_id(result_id: str) -> CheckResultRow | None:
     with _session() as s:
         return s.get(CheckResultRow, result_id)
 
@@ -134,14 +149,18 @@ def get_result_by_id(result_id: str) -> Optional[CheckResultRow]:
 # Score history
 # ---------------------------------------------------------------------------
 
+
 def save_score(scan_id: str, score: float, breakdown: dict | None = None) -> None:
     with _session() as s:
-        s.add(ScoreHistory(id=str(uuid4()), scan_id=scan_id,
-                           score=score, breakdown=breakdown or {}))
+        s.add(
+            ScoreHistory(
+                id=str(uuid4()), scan_id=scan_id, score=score, breakdown=breakdown or {}
+            )
+        )
         s.commit()
 
 
-def get_score_history() -> List[ScoreHistory]:
+def get_score_history() -> list[ScoreHistory]:
     with _session() as s:
         return list(s.scalars(select(ScoreHistory).order_by(ScoreHistory.created_at)))
 
@@ -150,22 +169,27 @@ def get_score_history() -> List[ScoreHistory]:
 # Remediation plans
 # ---------------------------------------------------------------------------
 
+
 def save_plan(row: RemediationPlanRow) -> None:
     with _session() as s:
         s.merge(row)
         s.commit()
 
 
-def get_plan(plan_id: str) -> Optional[RemediationPlanRow]:
+def get_plan(plan_id: str) -> RemediationPlanRow | None:
     with _session() as s:
         return s.get(RemediationPlanRow, plan_id)
 
 
-def list_plans() -> List[RemediationPlanRow]:
+def list_plans() -> list[RemediationPlanRow]:
     with _session() as s:
-        return list(s.scalars(
-            select(RemediationPlanRow).order_by(RemediationPlanRow.created_at.desc())
-        ))
+        return list(
+            s.scalars(
+                select(RemediationPlanRow).order_by(
+                    RemediationPlanRow.created_at.desc()
+                )
+            )
+        )
 
 
 def save_approval(row: Approval) -> None:
@@ -178,8 +202,9 @@ def save_approval(row: Approval) -> None:
 # Audit log
 # ---------------------------------------------------------------------------
 
-def get_audit_log(limit: int = 500) -> List[AuditLog]:
+
+def get_audit_log(limit: int = 500) -> list[AuditLog]:
     with _session() as s:
-        return list(s.scalars(
-            select(AuditLog).order_by(AuditLog.created_at).limit(limit)
-        ))
+        return list(
+            s.scalars(select(AuditLog).order_by(AuditLog.created_at).limit(limit))
+        )
