@@ -9,7 +9,6 @@ from botocore.config import Config
 
 from mscan.core.config import settings
 
-MOTO_ENDPOINT_URL = "http://127.0.0.1:5000"
 RETRY_CONFIG = Config(retries={"mode": "standard", "max_attempts": 5})
 
 
@@ -56,7 +55,7 @@ def get_client(
         "region_name": region or _default_region(session),
     }
     if settings.demo_backend == "moto":
-        options["endpoint_url"] = MOTO_ENDPOINT_URL
+        options["endpoint_url"] = settings.moto_endpoint_url
     return client_session.client(service_name, **options)
 
 

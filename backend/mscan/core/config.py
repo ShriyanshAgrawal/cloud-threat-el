@@ -1,6 +1,7 @@
 """Environment-backed application settings."""
 
 from typing import Literal
+from urllib.parse import urlparse
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -29,6 +30,16 @@ class Settings(BaseSettings):
     remediator_role_arn: str | None = None
     db_url: str = "sqlite:///mscan.db"
     demo_backend: Literal["aws", "moto"] = "aws"
+    moto_endpoint_url: str = "http://127.0.0.1:5001"
+
+    @field_validator("moto_endpoint_url")
+    @classmethod
+    def validate_moto_endpoint(cls, value: str) -> str:
+        """Only allow a loopback URL so moto mode can never reach a remote host."""
+        host = urlparse(value.strip()).hostname
+        if host not in {"127.0.0.1", "localhost", "::1"}:
+            raise ValueError("MOTO_ENDPOINT_URL must point at localhost (127.0.0.1)")
+        return value.strip().rstrip("/")
 
     @field_validator("regions")
     @classmethod
