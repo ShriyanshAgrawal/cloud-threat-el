@@ -76,15 +76,53 @@ mscan demo [--step]                         # offline demo on moto
 `--i-know-what-im-doing` on `execute` overrides the name-prefix rule only. Approval,
 protected resources, the `mscan:ignore=true` tag and tier-3 refusal still apply.
 
-## Dashboard and API
+## Quick start on Windows (VS Code, PowerShell)
+
+Open the repo folder in VS Code and use two terminals. No AWS account is needed: the
+default demo runs against a local moto emulator.
 
 ```powershell
-python -m backend.app            # API on http://127.0.0.1:5000
-cd frontend; npm install; npm run dev
+# One-time setup (Python 3.11, Node 20+)
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+pip install -r requirements.txt -r requirements-dev.txt
+pip install --no-deps -e .
+
+# Terminal 1: moto emulator + seeded demo resources + first scan + API on port 5000
+.\scripts\start-backend.ps1
+
+# Terminal 2: dashboard (installs packages on first run)
+.\scripts\start-frontend.ps1
 ```
 
-Pages: Posture & Remediation (with plan diff and Terraform copy), Audit, Drift, Reports, Evaluation.
+Open **http://localhost:5173**. A banner at the top says which data source you are
+looking at. Every start resets the demo to a clean state (about 30 seconds). If port
+5000 or 5001 is busy, the backend script says so and exits; close the old process.
 
+Demo path in the dashboard:
+
+1. **Posture & Remediation**, overview: score and compliance charts.
+2. **findings** tab: pick a high-severity failing finding (for example the S3 public access block on\n   `mscan-demo-public-bucket-1`), click **Plan fix**.
+3. The **remediation** tab opens the plan: dry-run before/after, blast radius, Terraform.
+   Click **Approve**, then **Execute**, then **Verify**.
+4. Click **Run scan** again: the score and the finding update. **Rollback** undoes the fix.
+5. **Audit**: every step, then **Verify chain**.
+6. **Drift**: one change made outside the tool, detected with who and when.
+   (moto has no CloudTrail, so this event is simulated; the rescan is real.)
+7. **Reports**: HTML and PDF per scan. **Evaluation**: precision, recall, remediation rates.
+
+Fixture mode (read-only, no backend processes besides Flask) replays recorded responses:
+
+```powershell
+$env:FIXTURE_DIR = "demo/fixtures"; python -m backend.app    # then .\scripts\start-frontend.ps1
+```
+
+The two modes are independent: the banner reads "live API on a local moto emulator" or
+"recorded demo fixtures (read-only)". Scans and fixes are refused in fixture mode.
+
+The API has no authentication and binds to 127.0.0.1 only. Keep it local.
+
+## Dashboard and API
 | Route | Purpose |
 |---|---|
 | `GET/POST /api/scans`, `GET /api/scans/<id>`, `GET /api/scans/<id>/findings` | Scans and findings |
@@ -121,9 +159,9 @@ pytest
 - The ground truth is written by the same people who wrote the checks, so it shows the
   checks match the authors' intent, not that they are right on real accounts.
 - Tested against one account and one region at a time. No multi-account support.
-- 8 checks still map to `TBD` CIS control ids. Fill them from the official CIS PDF.
+- Checks are mapped to CIS AWS Foundations Benchmark v5.0.0. 12 of 35 checks have no CIS counterpart in v5.0.0 and are marked `N/A` with the reason in `cis_map.json`. CIS has since published newer versions; remap if your course requires one.
 - Drift detection polls CloudTrail, so it is delayed by CloudTrail delivery time. It covers
-  a fixed list of S3, security group, CloudTrail, IAM and RDS change events.
+  a fixed list of S3, security group, CloudTrail, IAM and RDS change events. The live demo\n  simulates the CloudTrail event, because moto does not implement LookupEvents.
 - The security group fixer only revokes open SSH/RDP rules. Terraform snippets are
   suggestions and are not applied.
 - Prowler comparison has not been run against a real Prowler file.

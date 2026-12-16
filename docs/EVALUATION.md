@@ -63,9 +63,9 @@ Cases excluded from the counts (ERROR, NA or unscanned): 0.
 | Plans verified | 3 |
 | Success rate | 100.0% |
 | Regression rate | 0.0% |
-| Tool time per fix, mean (s) | 6.48 |
-| End-to-end time per fix, mean (s) | 11.86 |
-| Scan time over 2 runs (s) | 3.65 ± 0.092 |
+| Tool time per fix, mean (s) | 6.78 |
+| End-to-end time per fix, mean (s) | 12.29 |
+| Scan time over 2 runs (s) | 3.56 ± 0.021 |
 
 Manual versus tool: no manual timings recorded yet. Record timings in `eval/manual_times.csv` to fill this in.
 

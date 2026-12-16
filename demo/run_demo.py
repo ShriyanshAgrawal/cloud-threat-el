@@ -222,6 +222,8 @@ def run(args: argparse.Namespace) -> None:
             f"expected {case['expected']}, got {case['got']}"
         )
     benchmark.main(["--runs", "2", "--out-dir", str(RUN_DIR / "results")])
+    demo.title("Drift: a change made outside the tool is detected")
+    simulate_drift()
     report = builder.generate_report(scan2.scan_id, "html")
     demo.say(f"Report: {report}")
     try:
@@ -238,6 +240,54 @@ def run(args: argparse.Namespace) -> None:
     demo.say("Removed demo resources. Moto stops with this script.")
 
 
+def simulate_drift(
+    bucket: str = "mscan-demo-secure-bucket", create: bool = False
+) -> None:
+    """Make one real change in moto, then run the real drift trigger on an event.
+
+    moto has no CloudTrail LookupEvents, so the *event* is simulated (and labelled as
+    such). The rescan, the new failure and the audit entry are produced by the real code.
+    """
+    from datetime import UTC, datetime, timedelta
+
+    import boto3
+
+    from mscan.drift.trigger import process_events
+
+    s3 = boto3.client("s3", region_name="us-east-1")
+    if create:  # a protected bucket that is not part of the ground truth
+        s3.create_bucket(Bucket=bucket)
+        s3.put_public_access_block(
+            Bucket=bucket,
+            PublicAccessBlockConfiguration={
+                "BlockPublicAcls": True,
+                "IgnorePublicAcls": True,
+                "BlockPublicPolicy": True,
+                "RestrictPublicBuckets": True,
+            },
+        )
+    s3.delete_public_access_block(
+        Bucket=bucket
+    )
+    when = datetime.now(UTC) - timedelta(seconds=45)
+    records = process_events(
+        [
+            {
+                "event": "DeletePublicAccessBlock",
+                "event_id": "demo-simulated-event-1",
+                "username": "mallory",
+                "event_time": when.isoformat(),
+                "aws_region": "us-east-1",
+                "request_parameters": {"bucketName": bucket},
+            }
+        ]
+    )
+    print(
+        f"Drift demo: SIMULATED CloudTrail event on {bucket}; real rescan found "
+        f"{len(records[0]['new_findings']) if records else 0} new failure(s)."
+    )
+
+
 def record_fixtures(flask_cls, bp, repo, report_path: str) -> None:
     app = flask_cls(__name__)
     app.register_blueprint(bp)
@@ -245,6 +295,7 @@ def record_fixtures(flask_cls, bp, repo, report_path: str) -> None:
     paths = [
         "/api/health", "/api/scans", "/api/score/history", "/api/remediation/plans",
         "/api/audit", "/api/audit/verify", "/api/evaluation/latest",
+        "/api/drift/events",
     ]
     for scan in repo.list_scans():
         paths += [

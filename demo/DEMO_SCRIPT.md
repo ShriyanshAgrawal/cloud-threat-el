@@ -9,7 +9,7 @@ Run the scripted version in a terminal (pauses before each step with `--step`):
 It starts a local moto server on 127.0.0.1:5001 (change with `--port`), uses its own
 database under `demo/.run/`, and never contacts AWS.
 
-To show the dashboard instead of the terminal, replay the recorded responses:
+For the dashboard (live, on moto) run `.\scripts\start-backend.ps1` and `.\scripts\start-frontend.ps1`,\nthen open http://localhost:5173. Or replay the recorded responses without moto:
 
     $env:FIXTURE_DIR = "demo/fixtures"; python -m backend.app      # PowerShell
     cd frontend; npm run dev
@@ -28,7 +28,7 @@ Re-record fixtures any time with `python demo/run_demo.py --record-fixtures`.
 | 5:00 | 7 Rollback | "Undo from the snapshot. The finding comes back, so the rollback is real." |
 | 5:45 | 8 Audit | "Every state change is in a hash chain. I edit one row; verification names the broken entry. I restore it and the chain is intact again." |
 | 6:15 | 9 Evaluation | "Precision and recall against the seeded ground truth, fix success and regression rates, and a report." |
-| 7:00 | Close | "Limits: 8 CIS control ids are still `TBD`, drift detection covers S3 and security-group events only, and real-AWS numbers come from the team's own account run." |
+| 7:00 | Close | "Limits: 12 checks have no CIS v5.0.0 counterpart, results come from moto and a self-written ground truth, and real-AWS numbers need the team's own account run." |
 
 ## If something fails
 
