@@ -163,7 +163,17 @@ def _create_bucket(name: str, hardened: bool = False, open_pab: bool = True) -> 
 def _create_sg(name: str, permissions: list[dict]) -> str:
     ec2 = _ec2()
     vpcs = ec2.describe_vpcs(Filters=[{"Name": "isDefault", "Values": ["true"]}])
-    kwargs = {"GroupName": name, "Description": f"mscan demo {name}"}
+    kwargs = {
+        "GroupName": name,
+        "Description": f"mscan demo {name}",
+        # The remediator policy only allows changes to groups tagged Name=mscan-demo-*.
+        "TagSpecifications": [
+            {
+                "ResourceType": "security-group",
+                "Tags": [{"Key": "Name", "Value": name}],
+            }
+        ],
+    }
     if vpcs["Vpcs"]:
         kwargs["VpcId"] = vpcs["Vpcs"][0]["VpcId"]
     try:

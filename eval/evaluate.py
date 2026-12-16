@@ -23,6 +23,10 @@ from mscan.db.repo import get_findings
 DEFAULT_GROUND_TRUTH = Path("simulate/ground_truth.json")
 
 
+def _fmt(rate: float | None) -> str:
+    return "n/a" if rate is None else f"{rate:.0%}"
+
+
 def _outcome(expected: str, got: str) -> str | None:
     """Classify one case, or None when the scan gave no usable answer.
 
@@ -105,11 +109,16 @@ def evaluate(
         ):
             bucket.setdefault(name, dict(zero))[outcome] += 1
 
-    def rates(c: dict[str, int]) -> dict[str, float]:
-        p = c["tp"] / (c["tp"] + c["fp"]) if c["tp"] + c["fp"] else 0.0
-        r = c["tp"] / (c["tp"] + c["fn"]) if c["tp"] + c["fn"] else 0.0
-        f1 = 2 * p * r / (p + r) if p + r else 0.0
-        return {"precision": round(p, 4), "recall": round(r, 4), "f1": round(f1, 4)}
+    def rates(c: dict[str, int]) -> dict[str, float | None]:
+        # A rate with nothing to divide is undefined (None), not zero.
+        p = c["tp"] / (c["tp"] + c["fp"]) if c["tp"] + c["fp"] else None
+        r = c["tp"] / (c["tp"] + c["fn"]) if c["tp"] + c["fn"] else None
+        f1 = 2 * p * r / (p + r) if p and r else (0.0 if p is not None and r is not None else None)
+        return {
+            "precision": None if p is None else round(p, 4),
+            "recall": None if r is None else round(r, 4),
+            "f1": None if f1 is None else round(f1, 4),
+        }
 
     def table(buckets: dict[str, dict[str, int]]) -> dict[str, dict]:
         return {k: {**v, **rates(v)} for k, v in buckets.items()}
@@ -142,13 +151,13 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     r = evaluate(args.scan_id, args.ground_truth, args.out_dir)
     print(
-        f"precision {r['precision']:.0%}  recall {r['recall']:.0%}  f1 {r['f1']:.0%}"
+        f"precision {_fmt(r['precision'])}  recall {_fmt(r['recall'])}  f1 {_fmt(r['f1'])}"
         f"  (TP={r['tp']} FP={r['fp']} FN={r['fn']} TN={r['tn']})"
     )
     for name, c in sorted(r["per_category"].items()):
         print(
             f"  {name:<10} TP={c['tp']} FP={c['fp']} FN={c['fn']} TN={c['tn']}"
-            f"  precision {c['precision']:.0%}  recall {c['recall']:.0%}"
+            f"  precision {_fmt(c['precision'])}  recall {_fmt(c['recall'])}"
         )
     for case in r["mismatches"]:
         print(

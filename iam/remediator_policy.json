@@ -2,30 +2,54 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "MscanRemediatorDemoPrefix",
+      "Sid": "MscanS3DemoBuckets",
       "Effect": "Allow",
       "Action": [
-        "s3:PutBucketPublicAccessBlock", "s3:DeletePublicAccessBlock",
-        "s3:PutBucketVersioning", "s3:PutBucketEncryption", "s3:DeleteBucketEncryption",
-        "s3:PutBucketPolicy", "s3:DeleteBucketPolicy",
-        "cloudtrail:StartLogging", "cloudtrail:StopLogging", "cloudtrail:UpdateTrail",
-        "iam:UpdateAccountPasswordPolicy", "iam:DeleteAccountPasswordPolicy",
-        "rds:ModifyDBInstance",
-        "ec2:RevokeSecurityGroupIngress", "ec2:AuthorizeSecurityGroupIngress",
-        "ec2:EnableEbsEncryptionByDefault", "ec2:DisableEbsEncryptionByDefault"
+        "s3:PutBucketPublicAccessBlock", "s3:PutBucketVersioning",
+        "s3:PutEncryptionConfiguration", "s3:PutBucketPolicy", "s3:DeleteBucketPolicy",
+        "s3:GetBucketPublicAccessBlock", "s3:GetBucketVersioning",
+        "s3:GetEncryptionConfiguration", "s3:GetBucketPolicy"
       ],
-      "Resource": "*",
+      "Resource": "arn:aws:s3:::mscan-demo-*"
+    },
+    {
+      "Sid": "MscanCloudTrailDemoTrails",
+      "Effect": "Allow",
+      "Action": [
+        "cloudtrail:StartLogging", "cloudtrail:StopLogging", "cloudtrail:UpdateTrail",
+        "cloudtrail:GetTrail", "cloudtrail:GetTrailStatus"
+      ],
+      "Resource": "arn:aws:cloudtrail:*:*:trail/mscan-demo-*"
+    },
+    {
+      "Sid": "MscanRdsDemoInstances",
+      "Effect": "Allow",
+      "Action": ["rds:ModifyDBInstance", "rds:DescribeDBInstances"],
+      "Resource": "arn:aws:rds:*:*:db:mscan-demo-*"
+    },
+    {
+      "Sid": "MscanSecurityGroupsTaggedDemo",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:RevokeSecurityGroupIngress", "ec2:AuthorizeSecurityGroupIngress"
+      ],
+      "Resource": "arn:aws:ec2:*:*:security-group/*",
       "Condition": {
-        "StringLike": {
-          "aws:ResourceTag/Name": "mscan-demo-*"
-        }
+        "StringLike": { "aws:ResourceTag/Name": "mscan-demo-*" }
       }
     },
     {
-      "Sid": "MscanRemediatorAccountWide",
+      "Sid": "MscanEc2Describe",
+      "Effect": "Allow",
+      "Action": ["ec2:DescribeSecurityGroups"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "MscanAccountWideSettings",
       "Effect": "Allow",
       "Action": [
         "iam:UpdateAccountPasswordPolicy", "iam:DeleteAccountPasswordPolicy",
+        "iam:GetAccountPasswordPolicy",
         "ec2:EnableEbsEncryptionByDefault", "ec2:DisableEbsEncryptionByDefault",
         "ec2:GetEbsEncryptionByDefault"
       ],

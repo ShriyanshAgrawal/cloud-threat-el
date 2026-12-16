@@ -7,21 +7,20 @@
       "Action": [
         "s3:ListAllMyBuckets", "s3:GetBucketPublicAccessBlock", "s3:GetBucketAcl",
         "s3:GetBucketPolicy", "s3:GetBucketPolicyStatus", "s3:GetBucketVersioning",
-        "s3:GetBucketLogging", "s3:GetBucketEncryption",
+        "s3:GetBucketLogging", "s3:GetEncryptionConfiguration",
         "s3:GetBucketTagging", "s3:GetBucketLocation", "s3:GetAccountPublicAccessBlock",
-        "iam:ListUserTags", "iam:ListPolicyTags", "ec2:DescribeTags",
-        "rds:ListTagsForResource", "cloudtrail:ListTags",
         "iam:GenerateCredentialReport", "iam:GetCredentialReport",
         "iam:ListUsers", "iam:ListPolicies", "iam:GetPolicy", "iam:GetPolicyVersion",
         "iam:ListAttachedUserPolicies", "iam:GetAccountPasswordPolicy",
         "iam:ListAccessKeys", "iam:ListMFADevices",
-        "ec2:DescribeSecurityGroups", "ec2:DescribeVpcs", "ec2:DescribeSubnets",
-        "ec2:DescribeInstances", "ec2:DescribeFlowLogs",
-        "ec2:GetEbsEncryptionByDefault",
-        "rds:DescribeDBInstances",
+        "iam:ListUserTags", "iam:ListPolicyTags",
+        "ec2:DescribeRegions", "ec2:DescribeSecurityGroups", "ec2:DescribeVpcs",
+        "ec2:DescribeSubnets", "ec2:DescribeInstances", "ec2:DescribeFlowLogs",
+        "ec2:DescribeTags", "ec2:GetEbsEncryptionByDefault",
+        "rds:DescribeDBInstances", "rds:ListTagsForResource",
         "cloudtrail:DescribeTrails", "cloudtrail:GetTrailStatus",
         "cloudtrail:GetEventSelectors", "cloudtrail:LookupEvents",
-        "sts:GetCallerIdentity"
+        "cloudtrail:ListTags"
       ],
       "Resource": "*"
     }

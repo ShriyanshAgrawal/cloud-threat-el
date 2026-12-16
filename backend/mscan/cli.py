@@ -203,10 +203,28 @@ def cleanup() -> None:
 
 
 @app.command()
-def demo(backend: str = "moto", step: bool = typer.Option(False, "--step")) -> None:
-    """Run the offline demonstration."""
-    console.print(f"[cyan]Demo mode: {backend}[/cyan]")
-    console.print("See demo/DEMO_SCRIPT.md for the full narrated walk-through.")
+def demo(
+    step: bool = typer.Option(False, "--step", help="Pause before each step."),
+    record_fixtures: bool = typer.Option(False, "--record-fixtures"),
+    port: int = typer.Option(5001, "--port", help="Local moto server port."),
+) -> None:
+    """Run the offline demo against a local moto server (never touches AWS).
+
+    Run from the repository root.
+    """
+    import subprocess
+    import sys
+
+    script = Path("demo") / "run_demo.py"
+    if not script.exists():
+        console.print("[red]demo/run_demo.py not found. Run from the repo root.[/red]")
+        raise typer.Exit(1)
+    args = [sys.executable, str(script), "--port", str(port)]
+    if step:
+        args.append("--step")
+    if record_fixtures:
+        args.append("--record-fixtures")
+    raise typer.Exit(subprocess.run(args).returncode)
 
 
 if __name__ == "__main__":

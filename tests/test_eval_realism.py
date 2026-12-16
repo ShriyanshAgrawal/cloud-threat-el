@@ -83,6 +83,9 @@ def test_seed_scan_evaluate_end_to_end(db, tmp_path) -> None:
     assert (out["fp"], out["fn"]) == (0, 0)
     assert {"misconfig", "near_miss", "decoy", "compliant"} <= set(out["per_category"])
     assert set(out["per_source"]) == {"seeded", "synthetic"}
+    # no positives in this group, so precision and recall are undefined, not 0%
+    compliant = out["per_category"]["compliant"]
+    assert compliant["precision"] is None and compliant["recall"] is None
     by_check = out["per_check"]
     assert by_check["s3.bucket_policy_no_star"]["tp"] == 1  # star policy caught
     assert (

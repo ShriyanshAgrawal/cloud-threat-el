@@ -29,3 +29,7 @@ eval/prowler_output/*
 
 # demo run output
 demo/.run/
+
+mscan.db
+reports/scan_*
+simulate/ground_truth.json
