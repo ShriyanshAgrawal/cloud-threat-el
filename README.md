@@ -5,10 +5,6 @@ computes a weighted posture score, and fixes selected findings only after a name
 approves. Every fix is snapshotted, verified by rescanning, reversible, and recorded in a
 hash-chained audit log. A CloudTrail poller flags configuration drift.
 
-The repository still contains the older threat-intelligence platform (Flask routes, React
-pages, `backend/threat_intelligence`, `honeytoken`, etc.). It is kept until the planned
-removal step and is not documented here. It lives at tag `ti-final`.
-
 ## Install
 
 Requires Python 3.11 (Node 20+ for the dashboard).
@@ -87,7 +83,7 @@ python -m backend.app            # API on http://127.0.0.1:5000
 cd frontend; npm install; npm run dev
 ```
 
-Pages: Posture & Remediation (with plan diff and Terraform copy), Reports, Evaluation.
+Pages: Posture & Remediation (with plan diff and Terraform copy), Audit, Drift, Reports, Evaluation.
 
 | Route | Purpose |
 |---|---|
