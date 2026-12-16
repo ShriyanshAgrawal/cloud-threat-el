@@ -44,7 +44,9 @@ def generate_report(scan_id: str, fmt: str = "html") -> str:
             c.drawString(72, 730, f"Scan ID: {scan_id}")
             c.drawString(72, 712, f"Posture Score: {score['posture_score']}/100")
             c.drawString(72, 694, f"FAIL findings: {len(fails)} / {len(findings)}")
-            y = 670
+            if before is not None:
+                c.drawString(72, 676, f"Previous scan score: {before}/100")
+            y = 652
             c.setFont("Helvetica-Bold", 11)
             c.drawString(72, y, "Top Findings:")
             y -= 18

@@ -220,3 +220,10 @@ def test_fixture_mode_serves_recorded_get_only(tmp_path, monkeypatch):
     client = _client()
     assert client.get("/api/scans").get_json() == {"scans": []}
     assert client.get("/api/audit").status_code == 404
+    # read-only: writes are refused instead of reaching a real backend
+    assert client.post("/api/scans", json={}).status_code == 403
+    assert client.get("/api/health").get_json()["mode"] == "fixtures"
+    assert client.get("/api/reports/x.pdf").status_code == 404
+    (tmp_path / "sample_report.html").write_text("<html>sample</html>")
+    page = client.get("/api/reports/x.html")
+    assert page.status_code == 200 and b"sample" in page.data

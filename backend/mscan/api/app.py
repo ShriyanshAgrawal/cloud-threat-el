@@ -7,14 +7,18 @@ These new routes live under /api/* prefix.
 
 from __future__ import annotations
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, request, send_file
 
 bp = Blueprint("mscan", __name__, url_prefix="/api")
 
 
 @bp.route("/health")
 def health():
-    return jsonify({"status": "ok", "module": "mscan"})
+    """Also tells the dashboard which data source it is looking at."""
+    from mscan.core.config import settings
+
+    mode = "fixtures" if settings.fixture_dir else settings.demo_backend
+    return jsonify({"status": "ok", "module": "mscan", "mode": mode})
 
 
 # ---------------------------------------------------------------------------
@@ -253,9 +257,14 @@ def reject(plan_id: str):
     data = request.get_json(silent=True) or {}
     from mscan.remediation.approvals import reject_plan
 
-    reject_plan(
-        plan_id, approver=data.get("approver", "analyst"), notes=data.get("notes", "")
-    )
+    try:
+        reject_plan(
+            plan_id,
+            approver=data.get("approver", "analyst"),
+            notes=data.get("notes", ""),
+        )
+    except Exception as exc:
+        return jsonify({"error": str(exc), "status": "failed"}), 400
     return jsonify({"plan_id": plan_id, "status": "success"})
 
 
@@ -280,11 +289,27 @@ def rollback(plan_id: str):
     data = request.get_json(silent=True) or {}
     from mscan.remediation.executor import rollback_plan
 
-    p = rollback_plan(
-        plan_id,
-        actor=data.get("actor", "analyst"),
-        reason=data.get("reason", "manual rollback"),
-    )
+    try:
+        p = rollback_plan(
+            plan_id,
+            actor=data.get("actor", "analyst"),
+            reason=data.get("reason", "manual rollback"),
+        )
+    except Exception as exc:
+        return jsonify({"error": str(exc), "status": "failed"}), 400
+    return jsonify({"plan_id": plan_id, "state": p.state, "status": "success"})
+
+
+@bp.route("/remediation/<plan_id>/verify", methods=["POST"])
+def verify(plan_id: str):
+    """Rescan only the fixed resource and mark the plan VERIFIED or FAILED_VERIFY."""
+    data = request.get_json(silent=True) or {}
+    from mscan.remediation.verifier import verify_plan
+
+    try:
+        p = verify_plan(plan_id, actor=data.get("actor", "analyst"))
+    except Exception as exc:
+        return jsonify({"error": str(exc), "status": "failed"}), 400
     return jsonify({"plan_id": plan_id, "state": p.state, "status": "success"})
 
 
@@ -395,6 +420,34 @@ def report_pdf(scan_id: str):
 # ---------------------------------------------------------------------------
 
 
+def _with_live_remediation(benchmark: dict | None) -> dict | None:
+    """Recompute remediation metrics from the database so the page is never stale.
+
+    Scan timings still come from benchmark.json. Returns the file's data unchanged if
+    there are no plans yet or the eval package is not importable.
+    """
+    from mscan.core.config import settings
+    from mscan.db.repo import get_audit_log, list_plans
+
+    try:
+        from eval.benchmark import manual_vs_tool, remediation_metrics
+    except ImportError:
+        return benchmark
+    plans = list_plans()
+    if not plans:
+        return benchmark
+    from pathlib import Path
+
+    live = remediation_metrics(plans, get_audit_log(limit=1_000_000))
+    out = dict(benchmark or {"backend": settings.demo_backend})
+    out["remediation"] = live
+    out.setdefault(
+        "manual_vs_tool",
+        manual_vs_tool(Path("eval/manual_times.csv"), live["tool_seconds_by_fixer"]),
+    )
+    return out
+
+
 @bp.route("/evaluation/latest")
 def evaluation():
     import json
@@ -411,6 +464,8 @@ def evaluation():
     metrics = _load("metrics.json")
     benchmark = _load("benchmark.json")
     prowler = _load("prowler_comparison.json")
+    if not settings.fixture_dir:
+        benchmark = _with_live_remediation(benchmark)
     if not (metrics or benchmark or prowler):
         return jsonify(
             {"error": "No evaluation results yet. Run eval/evaluate.py"}
@@ -437,8 +492,27 @@ def _serve_fixtures():
 
     from mscan.core.config import settings
 
-    if not settings.fixture_dir or request.method != "GET":
+    if not settings.fixture_dir:
         return None
+    if request.method != "GET":
+        return jsonify(
+            {
+                "error": "Fixture mode is read-only. Use demo/serve.py for live data.",
+                "status": "refused",
+            }
+        ), 403
+    if request.path == "/api/health":
+        return None  # health reports the mode itself, not a recording
+    if request.path.startswith("/api/reports/"):
+        sample = Path(settings.fixture_dir) / "sample_report.html"
+        if request.path.endswith(".html") and sample.exists():
+            return send_file(sample, mimetype="text/html")
+        return jsonify(
+            {
+                "error": "Only the sample HTML report exists in fixture mode.",
+                "status": "failed",
+            }
+        ), 404
     path = Path(settings.fixture_dir) / "api.json"
     recorded = json.loads(path.read_text()) if path.exists() else {}
     if request.path in recorded:

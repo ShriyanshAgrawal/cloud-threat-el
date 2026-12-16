@@ -16,14 +16,26 @@ mapping = json.loads((Path(__file__).resolve().parents[1]
 ids = {m.check_id for m in registry.list_checks()}
 missing = sorted(ids - mapping.keys())
 stale = sorted(mapping.keys() - ids)
-tbd = sorted(k for k, v in mapping.items() if v.get("cis") == "TBD")
-
-print(f"{len(ids)} checks registered, {len(mapping)} mapped")
+meta = json.loads((Path(__file__).resolve().parents[1]
+                   / "backend/mscan/checks/cis_map.json").read_text())
+tbd = sorted(k for k, v in mapping.items() if v.get("cis") in ("TBD", "", None))
+no_note = sorted(k for k, v in mapping.items() if v.get("cis") == "N/A" and not v.get("note"))
+na = sorted(k for k, v in mapping.items() if v.get("cis") == "N/A")
+print(f"{len(ids)} checks registered, {len(mapping)} mapped "
+      f"(benchmark version {meta.get('version')}, {len(na)} with no CIS counterpart)")
+errors = []
+if str(meta.get("version", "TBD")).startswith("TBD"):
+    errors.append("benchmark version is not set")
 if stale:
-    print("WARN  map entries with no check:", ", ".join(stale))
-if tbd:
-    print(f"WARN  {len(tbd)} TBD control IDs (fill from the official CIS PDF):", ", ".join(tbd))
+    errors.append("map entries with no check: " + ", ".join(stale))
 if missing:
-    print("FAIL  checks missing from cis_map.json:", ", ".join(missing))
+    errors.append("checks missing from cis_map.json: " + ", ".join(missing))
+if tbd:
+    errors.append("TBD control IDs: " + ", ".join(tbd))
+if no_note:
+    errors.append("N/A entries need a note explaining why: " + ", ".join(no_note))
+for e in errors:
+    print("FAIL ", e)
+if errors:
     sys.exit(1)
 print("OK")

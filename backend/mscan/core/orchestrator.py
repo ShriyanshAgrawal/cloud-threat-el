@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import logging
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
@@ -15,6 +16,8 @@ from mscan.core.config import settings
 from mscan.core.models import CheckResult, ScanSummary, Status
 from mscan.core.registry import CheckContext, registry
 from mscan.core.session import get_scanner_session
+
+log = logging.getLogger(__name__)
 
 _CHECK_MODULES = [
     "mscan.checks.s3",
@@ -31,7 +34,7 @@ def _load_checks() -> None:
         try:
             importlib.import_module(mod)
         except ImportError as exc:
-            print(f"[mscan] WARNING: could not import {mod}: {exc}")
+            log.warning("could not import %s: %s", mod, exc)
 
 
 def _resolve_regions(requested: list[str] | None, session: boto3.Session) -> list[str]:
@@ -91,7 +94,7 @@ def run_scan(
             try:
                 all_results.extend(future.result())
             except Exception as exc:  # noqa: BLE001
-                print(f"[mscan] Region future raised: {exc}")
+                log.error("region scan raised: %s", exc)
 
     # Global checks (IAM, etc.) — run once
     global_metas = registry.list_checks(services=services, scope="global")

@@ -79,11 +79,12 @@ class SGRevokeOpenAdminPorts(BaseFixer):
         return len(self._open_admin_rules()) == 0
 
     def rollback(self, snapshot: dict[str, Any]):
-        rules = snapshot.get("IpPermissions", [])
-        if rules:
+        # One call per rule: AWS rejects a whole request as a duplicate if any one
+        # rule already exists, which would leave the revoked rule missing.
+        for rule in snapshot.get("IpPermissions", []):
             try:
                 self._ec2().authorize_security_group_ingress(
-                    GroupId=self.resource_id, IpPermissions=rules
+                    GroupId=self.resource_id, IpPermissions=[rule]
                 )
             except ClientError as exc:
                 if exc.response["Error"]["Code"] != "InvalidPermission.Duplicate":
