@@ -158,3 +158,64 @@ def test_prefix_check_uses_resource_name(monkeypatch, evidence, resource_id, all
     else:
         with pytest.raises(SafetyError):
             ex._check_safety(plan, finding)
+
+
+def test_evaluate_counts_and_strict_unscanned(tmp_path, monkeypatch):
+    import eval.evaluate as ev
+
+    rows = [
+        NS(resource_id="a", check_id="s3.versioning", status="FAIL"),  # TP
+        NS(resource_id="b", check_id="s3.versioning", status="PASS"),  # TN
+        NS(resource_id="c", check_id="s3.versioning", status="FAIL"),  # FP
+        NS(resource_id="d", check_id="s3.versioning", status="ERROR"),  # skipped
+    ]
+    monkeypatch.setattr(ev, "get_findings", lambda scan_id: rows)
+    truth = [
+        {"resource_id": r, "check_id": "s3.versioning", "expected_status": s}
+        for r, s in [
+            ("a", "FAIL"),
+            ("b", "PASS"),
+            ("c", "PASS"),
+            ("d", "PASS"),
+            ("e", "PASS"),  # never scanned: skipped, not a TN
+            ("f", "FAIL"),  # never scanned: FN
+        ]
+    ]
+    path = tmp_path / "gt.json"
+    path.write_text(json.dumps({"resources": truth}))
+    out = ev.evaluate("scan", path, tmp_path / "out")
+    assert (out["tp"], out["fp"], out["fn"], out["tn"]) == (1, 1, 1, 1)
+    assert len(out["not_scanned"]) == 2
+    assert (tmp_path / "out" / "metrics.json").exists()
+
+
+def _client():
+    from flask import Flask
+
+    from mscan.api.app import bp
+
+    app = Flask(__name__)
+    app.register_blueprint(bp)
+    return app.test_client()
+
+
+def test_evaluation_endpoint_404_then_shape(tmp_path, monkeypatch):
+    from mscan.core.config import settings
+
+    monkeypatch.setattr(settings, "results_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "fixture_dir", None)
+    client = _client()
+    assert client.get("/api/evaluation/latest").status_code == 404
+    (tmp_path / "metrics.json").write_text(json.dumps({"tp": 3, "f1": 0.9}))
+    body = client.get("/api/evaluation/latest").get_json()
+    assert body["tp"] == 3 and body["benchmark"] is None and body["prowler"] is None
+
+
+def test_fixture_mode_serves_recorded_get_only(tmp_path, monkeypatch):
+    from mscan.core.config import settings
+
+    (tmp_path / "api.json").write_text(json.dumps({"/api/scans": {"scans": []}}))
+    monkeypatch.setattr(settings, "fixture_dir", str(tmp_path))
+    client = _client()
+    assert client.get("/api/scans").get_json() == {"scans": []}
+    assert client.get("/api/audit").status_code == 404

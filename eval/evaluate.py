@@ -45,8 +45,14 @@ def evaluate(
             missing.append({"resource_id": item["resource_id"], "check_id": check_id})
         if expected == "FAIL":
             outcome = "tp" if got == "FAIL" else "fn"
+        elif got == "FAIL":
+            outcome = "fp"
+        elif got == "PASS":
+            outcome = "tn"
         else:
-            outcome = "fp" if got == "FAIL" else "tn"
+            # Expected PASS but the scan gave no answer (ERROR/NA/not scanned):
+            # not evidence of a correct negative, so leave it out of the counts.
+            continue
         counts[outcome] += 1
         service = check_id.split(".")[0]
         for bucket, key in ((per_check, check_id), (per_service, service)):
