@@ -491,8 +491,52 @@ export interface RemediationPlan {
     risk_tier: number;
     state: string;
     created_at: string;
+    finding_id?: string;
+    check_id?: string | null;
+    resource_id?: string | null;
+    title?: string | null;
+    approved_by?: string | null;
+    approved_at?: string | null;
     diff?: { before: unknown; after: unknown };
     blast_radius?: string[];
+    snapshot_ref?: string | null;
+    terraform_patch?: string | null;
+}
+
+export interface ConfusionCounts {
+    tp: number; fp: number; fn: number; tn: number;
+    precision: number | null; recall: number | null; f1: number | null;
+}
+
+export interface EvaluationReport extends ConfusionCounts {
+    scan_id: string;
+    per_service: Record<string, ConfusionCounts>;
+    per_check: Record<string, ConfusionCounts>;
+    not_scanned?: unknown[];
+    benchmark?: {
+        backend: string;
+        scan?: { runs: number; mean_s: number; std_s: number };
+        remediation: {
+            plans_total: number; plans_executed: number; plans_verified: number;
+            success_rate: number | null; regression_rate: number | null;
+            tool_seconds_mean: number | null; end_to_end_seconds_mean: number | null;
+        };
+        manual_vs_tool: {
+            available: boolean; reason?: string;
+            by_fixer?: {
+                fixer_id: string; manual_seconds_mean: number;
+                tool_seconds_mean: number | null; speedup: number | null; samples: number;
+            }[];
+        };
+    } | null;
+    prowler?: {
+        prowler_file: string; compared_services: string[];
+        mscan_failing_resources: number; prowler_failing_resources: number;
+        overlap: number; jaccard: number | null;
+        only_mscan: { service: string; resource: string }[];
+        only_prowler: { service: string; resource: string }[];
+        scan_seconds: { mscan: number | null; prowler: number | null };
+    } | null;
 }
 
 export interface AuditEntry {
@@ -521,5 +565,10 @@ export const getAudit = async () =>
     (await API.get("/api/audit")).data as { entries: AuditEntry[] };
 export const verifyAudit = async () =>
     (await API.get("/api/audit/verify")).data as { chain_intact: boolean; first_broken_id: string | null };
+
+export const getEvaluation = async () =>
+    (await API.get("/api/evaluation/latest")).data as EvaluationReport;
+export const reportUrl = (scanId: string, fmt: "html" | "pdf") =>
+    `${API.defaults.baseURL ?? ""}/api/reports/${scanId}.${fmt}`;
 
 export default API;

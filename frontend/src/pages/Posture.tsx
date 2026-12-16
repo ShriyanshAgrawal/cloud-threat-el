@@ -7,6 +7,7 @@ import {
     createPlans, listPlans, planAction, getAudit, verifyAudit,
     type PostureFinding, type PostureScore, type RemediationPlan, type AuditEntry,
 } from "../services/api";
+import PlanDetail from "../components/PlanDetail";
 
 type Tab = "overview" | "findings" | "remediation" | "audit";
 
@@ -24,6 +25,7 @@ export default function Posture() {
     const [audit, setAudit] = useState<AuditEntry[]>([]);
     const [chain, setChain] = useState<string>("");
     const [statusFilter, setStatusFilter] = useState("FAIL");
+    const [selectedPlan, setSelectedPlan] = useState("");
     const [busy, setBusy] = useState(false);
     const [msg, setMsg] = useState<{ t: string; ok: boolean } | null>(null);
 
@@ -61,9 +63,10 @@ export default function Posture() {
         finally { setBusy(false); }
     };
 
-    const act = async (id: string, action: "approve" | "reject" | "execute" | "rollback") => {
+    const act = async (id: string, action: "approve" | "reject" | "execute" | "rollback",
+                       impactAcknowledged = false) => {
         try {
-            const body = action === "approve" ? { approver: "analyst", impact_acknowledged: true } : {};
+            const body = action === "approve" ? { approver: "analyst", impact_acknowledged: impactAcknowledged } : {};
             await planAction(id, action, body);
             setMsg({ t: `${action} succeeded`, ok: true });
         } catch (e: any) {
@@ -165,15 +168,20 @@ export default function Posture() {
                                 <td>{p.risk_tier === 3 ? "3 (advisory)" : p.risk_tier}</td>
                                 <td><span className="badge badge-info">{p.state}</span></td>
                                 <td>
-                                    {p.state === "PENDING_APPROVAL" && <>
-                                        <button onClick={() => act(p.id, "approve")}>Approve</button>{" "}
-                                        <button className="btn-danger" onClick={() => act(p.id, "reject")}>Reject</button></>}
+                                    <button className="btn-secondary"
+                                        onClick={() => setSelectedPlan(selectedPlan === p.id ? "" : p.id)}>
+                                        {selectedPlan === p.id ? "Hide" : "Review"}</button>{" "}
                                     {p.state === "APPROVED" && <button onClick={() => act(p.id, "execute")}>Execute</button>}
                                     {p.state === "EXECUTED" && <button className="btn-secondary"
                                         onClick={() => act(p.id, "rollback")}>Rollback</button>}
                                 </td>
                             </tr>))}</tbody>
-                </table></div></div>)}
+                </table></div>
+                {plans.filter(p => p.id === selectedPlan).map(p => (
+                    <PlanDetail key={p.id} plan={p}
+                        onApprove={ack => act(p.id, "approve", ack)}
+                        onReject={() => act(p.id, "reject")} />))}
+                </div>)}
 
             {tab === "audit" && (
                 <div className="table-wrapper">

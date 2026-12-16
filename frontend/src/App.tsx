@@ -10,6 +10,8 @@ import Campaigns from "./pages/Campaigns";
 import IntelQuality from "./pages/IntelQuality";
 import Coverage from "./pages/Coverage";
 import Posture from "./pages/Posture";
+import Reports from "./pages/Reports";
+import Evaluation from "./pages/Evaluation";
 import "./App.css";
 
 type Page =
@@ -23,10 +25,14 @@ type Page =
     | "campaigns"
     | "intel-quality"
     | "coverage"
-    | "posture";
+    | "posture"
+    | "reports"
+    | "evaluation";
 
 const NAV_ITEMS: { id: Page; label: string }[] = [
     { id: "posture",       label: "Posture & Remediation" },
+    { id: "reports",       label: "Reports" },
+    { id: "evaluation",    label: "Evaluation" },
     { id: "dashboard",     label: "Dashboard" },
     { id: "intelligence",  label: "Threat Intelligence" },
     { id: "aws",           label: "AWS Security Findings" },
@@ -72,6 +78,8 @@ function App() {
 
             <main className="main-content">
                 {activePage === "posture"       && <Posture />}
+                {activePage === "reports"       && <Reports />}
+                {activePage === "evaluation"    && <Evaluation />}
                 {activePage === "dashboard"     && <Dashboard />}
                 {activePage === "intelligence"  && <ThreatIntelligence />}
                 {activePage === "aws"           && <AWSFindings />}
