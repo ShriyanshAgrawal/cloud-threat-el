@@ -63,5 +63,3 @@ genesis hash and returns the first entry that does not match.
 - **Fail closed.** If tags cannot be read, the resource is refused.
 - **Checks are data.** A check is a function registered with an id, service, severity and
   scope. Control ids live in `checks/cis_map.json`.
-- **Legacy code kept.** The threat-intelligence modules and routes still exist alongside
-  mscan until their removal is approved.
