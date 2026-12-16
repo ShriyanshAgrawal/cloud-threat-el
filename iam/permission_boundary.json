@@ -2,7 +2,7 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "AllowOnlyRemediatorActions",
+      "Sid": "AllowS3RemediationOnDemoBuckets",
       "Effect": "Allow",
       "Action": [
         "s3:PutBucketPublicAccessBlock",
@@ -13,29 +13,12 @@
         "s3:GetBucketPublicAccessBlock",
         "s3:GetBucketVersioning",
         "s3:GetEncryptionConfiguration",
-        "s3:GetBucketPolicy",
-        "cloudtrail:StartLogging",
-        "cloudtrail:StopLogging",
-        "cloudtrail:UpdateTrail",
-        "cloudtrail:GetTrail",
-        "cloudtrail:GetTrailStatus",
-        "rds:ModifyDBInstance",
-        "rds:DescribeDBInstances",
-        "ec2:RevokeSecurityGroupIngress",
-        "ec2:AuthorizeSecurityGroupIngress",
-        "ec2:DescribeSecurityGroups",
-        "iam:UpdateAccountPasswordPolicy",
-        "iam:DeleteAccountPasswordPolicy",
-        "iam:GetAccountPasswordPolicy",
-        "ec2:EnableEbsEncryptionByDefault",
-        "ec2:DisableEbsEncryptionByDefault",
-        "ec2:GetEbsEncryptionByDefault",
-        "sts:AssumeRole"
+        "s3:GetBucketPolicy"
       ],
-      "Resource": "*"
+      "Resource": "arn:aws:s3:::mscan-demo-*"
     },
     {
-      "Sid": "DenyEverythingElse",
+      "Sid": "DenyAllOtherActions",
       "Effect": "Deny",
       "NotAction": [
         "s3:PutBucketPublicAccessBlock",
@@ -46,26 +29,25 @@
         "s3:GetBucketPublicAccessBlock",
         "s3:GetBucketVersioning",
         "s3:GetEncryptionConfiguration",
-        "s3:GetBucketPolicy",
-        "cloudtrail:StartLogging",
-        "cloudtrail:StopLogging",
-        "cloudtrail:UpdateTrail",
-        "cloudtrail:GetTrail",
-        "cloudtrail:GetTrailStatus",
-        "rds:ModifyDBInstance",
-        "rds:DescribeDBInstances",
-        "ec2:RevokeSecurityGroupIngress",
-        "ec2:AuthorizeSecurityGroupIngress",
-        "ec2:DescribeSecurityGroups",
-        "iam:UpdateAccountPasswordPolicy",
-        "iam:DeleteAccountPasswordPolicy",
-        "iam:GetAccountPasswordPolicy",
-        "ec2:EnableEbsEncryptionByDefault",
-        "ec2:DisableEbsEncryptionByDefault",
-        "ec2:GetEbsEncryptionByDefault",
-        "sts:AssumeRole"
+        "s3:GetBucketPolicy"
       ],
       "Resource": "*"
+    },
+    {
+      "Sid": "DenyS3OutsideDemoBuckets",
+      "Effect": "Deny",
+      "Action": [
+        "s3:PutBucketPublicAccessBlock",
+        "s3:PutBucketVersioning",
+        "s3:PutEncryptionConfiguration",
+        "s3:PutBucketPolicy",
+        "s3:DeleteBucketPolicy",
+        "s3:GetBucketPublicAccessBlock",
+        "s3:GetBucketVersioning",
+        "s3:GetEncryptionConfiguration",
+        "s3:GetBucketPolicy"
+      ],
+      "NotResource": "arn:aws:s3:::mscan-demo-*"
     }
   ]
 }

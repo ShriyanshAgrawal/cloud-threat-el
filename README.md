@@ -69,13 +69,13 @@ aws configure --profile mscan-scanner        # paste the key; region e.g. ap-sou
    ```
 
 ```powershell
-# 4. Remediator role. Edit iam/remediator_trust_policy.json first: replace <ACCOUNT_ID>
-#    and <SCANNER_USER> (mscan-scanner). Keep its MFA condition.
+# 4. Remediator role. The iam/ files are filled in for account 283912199541 and user
+#    mscan-scanner; change them if you use another account. Keep the MFA condition.
 aws iam create-policy --policy-name mscan-boundary --policy-document file://iam/permission_boundary.json --profile mscan-admin
 aws iam create-role --role-name mscan-remediator --assume-role-policy-document file://iam/remediator_trust_policy.json --permissions-boundary arn:aws:iam::<ACCOUNT_ID>:policy/mscan-boundary --profile mscan-admin
 aws iam put-role-policy --role-name mscan-remediator --policy-name mscan-fix --policy-document file://iam/remediator_policy.json --profile mscan-admin
 
-# 5. Let the scanner user assume that role (only with MFA). Edit <ACCOUNT_ID> first.
+# 5. Let the scanner user assume that role (only with MFA).
 aws iam put-user-policy --user-name mscan-scanner --policy-name mscan-assume --policy-document file://iam/scanner_assume_remediator_policy.json --profile mscan-admin
 ```
 
@@ -93,10 +93,16 @@ aws iam put-user-policy --user-name mscan-scanner --policy-name mscan-assume --p
    `REMEDIATOR_SESSION_SECONDS` must not exceed the role's maximum session duration
    (1 hour by default).
 
-Resources the remediator may change are scoped by name: buckets, trails and RDS instances
-called `mscan-demo-*`, and security groups tagged `Name=mscan-demo-*`. IAM password policy
-and EBS default encryption are account-wide; the executor refuses them unless you pass
-the `--i-know-what-im-doing` override.
+**Initial real-AWS scope: S3 demo buckets only.** The remediator policy and the permission
+boundary allow just the nine S3 actions the four S3 fixers use (block public access,
+versioning, default encryption, TLS-only bucket policy), and only on
+`arn:aws:s3:::mscan-demo-*`. The boundary explicitly denies every other action and those
+S3 actions on any other bucket. CloudTrail, RDS, security group, IAM password policy and EBS
+encryption fixes still work in moto, but on AWS they are denied by IAM: their plans fail with
+AccessDenied and change nothing. To enable one later, add its actions to both
+`iam/remediator_policy.json` and `iam/permission_boundary.json` and update the tests in
+`tests/test_iam_policy_coverage.py`. Separately, the executor still refuses resources
+without the `mscan-demo-` prefix unless you pass `--i-know-what-im-doing`.
 
 The policies were checked by recording every API call the code makes under moto and
 comparing it with the policy files (`tests/test_iam_policy_coverage.py`). moto does not

@@ -1,4 +1,4 @@
-"""The IAM policy files must allow every API call the code makes.
+"""The IAM policy files must allow the API calls the code makes, and nothing more.
 
 Calls are recorded under moto and mapped to IAM action names. A call missing from the
 policy would fail on a real account, where moto does not enforce IAM.
@@ -6,6 +6,7 @@ policy would fail on a real account, where moto does not enforce IAM.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -152,8 +153,27 @@ _RESOURCE = {
 }
 
 
-@mock_aws
-def test_remediator_policy_covers_every_fixer_call(recorder, db, monkeypatch) -> None:
+def _run_fixer(cls, resource_id: str) -> list[str]:
+    """Run every step of one fixer under moto. Returns the steps that raised."""
+    fixer = cls(NS(resource_id=resource_id, region="us-east-1"))
+    failed: list[str] = []
+    snapshot: dict = {}
+    for step in ("plan_diff", "snapshot_current", "apply", "verify"):
+        try:
+            result = getattr(fixer, step)()
+        except Exception:  # noqa: BLE001
+            failed.append(step)
+            continue
+        if step == "snapshot_current":
+            snapshot = result
+    try:
+        fixer.rollback(snapshot)
+    except Exception:  # noqa: BLE001
+        failed.append("rollback")
+    return failed
+
+
+def _calls_per_fixer(recorder, monkeypatch) -> dict[str, set[str]]:
     import mscan.remediation.fixers._base as fbase
     from mscan.remediation.fixers import FIXER_REGISTRY
 
@@ -164,31 +184,179 @@ def test_remediator_policy_covers_every_fixer_call(recorder, db, monkeypatch) ->
     resources = {**_RESOURCE, "sg_revoke_open_admin_ports": sg_id}
     sess = boto3.Session(region_name="us-east-1")
     monkeypatch.setattr(fbase, "get_remediator_session", lambda: sess)
-    recorder.clear()  # drop the calls made while building the world
 
-    unexercised: list[str] = []
+    calls: dict[str, set[str]] = {}
     for fixer_id, cls in sorted(FIXER_REGISTRY.items()):
-        finding = NS(resource_id=resources[fixer_id], region="us-east-1")
-        fixer = cls(finding)
-        for step in ("plan_diff", "snapshot_current", "apply", "verify"):
-            try:
-                result = getattr(fixer, step)()
-                snap = result if step == "snapshot_current" else None
-            except Exception:  # noqa: BLE001
-                unexercised.append(f"{fixer_id}.{step}")
-                continue
-            if snap is not None:
-                snapshot = snap
-        try:
-            fixer.rollback(snapshot)
-        except Exception:  # noqa: BLE001
-            unexercised.append(f"{fixer_id}.rollback")
+        recorder.clear()
+        failed = _run_fixer(cls, resources[fixer_id])
+        # every step must run under moto, or the coverage claim is hollow
+        assert not failed, f"{fixer_id}: {failed}"
+        calls[fixer_id] = set(recorder)
+    return calls
 
-    allowed = _allowed("remediator_policy.json")
-    missing = sorted(a for a in recorder if a not in allowed)
-    assert not missing, f"remediator_policy.json is missing: {missing}"
-    # every step must have run under moto, or the coverage claim is hollow
-    assert not unexercised, unexercised
+
+# --- Initial real-AWS scope: S3 demo buckets only ---------------------------------
+
+ACCOUNT = "283912199541"
+S3_ACTIONS = {
+    "s3:PutBucketPublicAccessBlock",
+    "s3:PutBucketVersioning",
+    "s3:PutEncryptionConfiguration",
+    "s3:PutBucketPolicy",
+    "s3:DeleteBucketPolicy",
+    "s3:GetBucketPublicAccessBlock",
+    "s3:GetBucketVersioning",
+    "s3:GetEncryptionConfiguration",
+    "s3:GetBucketPolicy",
+}
+DEMO_BUCKET_ARN = "arn:aws:s3:::mscan-demo-*"
+
+
+def _as_list(value) -> list[str]:
+    return [value] if isinstance(value, str) else list(value or [])
+
+
+def _matches(patterns, value: str) -> bool:
+    return any(fnmatch.fnmatchcase(value, p) for p in _as_list(patterns))
+
+
+def _statement_applies(st: dict, action: str, resource: str) -> bool:
+    if "Action" in st and not _matches(st["Action"], action):
+        return False
+    if "NotAction" in st and _matches(st["NotAction"], action):
+        return False
+    if "Resource" in st and not _matches(st["Resource"], resource):
+        return False
+    if "NotResource" in st and _matches(st["NotResource"], resource):
+        return False
+    return True
+
+
+def _decision(policy: dict, action: str, resource: str) -> str:
+    """'deny' (explicit), 'allow' or 'implicit-deny', per IAM evaluation rules."""
+    applies = [
+        s for s in policy["Statement"] if _statement_applies(s, action, resource)
+    ]
+    if any(s["Effect"] == "Deny" for s in applies):
+        return "deny"
+    return "allow" if any(s["Effect"] == "Allow" for s in applies) else "implicit-deny"
+
+
+def _effective_allow(action: str, resource: str) -> bool:
+    """Allowed only if the role policy AND the permission boundary both allow it."""
+    policy = json.loads((IAM_DIR / "remediator_policy.json").read_text())
+    boundary = json.loads((IAM_DIR / "permission_boundary.json").read_text())
+    return (
+        _decision(policy, action, resource) == "allow"
+        and _decision(boundary, action, resource) == "allow"
+    )
+
+
+PROBE_ARNS = (
+    "*",
+    "arn:aws:s3:::mscan-demo-cov",
+    f"arn:aws:rds:us-east-1:{ACCOUNT}:db:mscan-demo-db",
+    f"arn:aws:cloudtrail:us-east-1:{ACCOUNT}:trail/mscan-demo-trail",
+    f"arn:aws:ec2:us-east-1:{ACCOUNT}:security-group/sg-0123456789abcdef0",
+)
+
+S3_FIXERS = {
+    "s3_block_public_access",
+    "s3_enable_versioning",
+    "s3_enable_default_encryption",
+    "s3_enforce_tls_policy",
+}
+
+
+@mock_aws
+def test_s3_fixers_are_allowed_and_every_other_fixer_is_denied(
+    recorder, db, monkeypatch
+) -> None:
+    from mscan.remediation.fixers import FIXER_REGISTRY
+
+    assert S3_FIXERS < set(FIXER_REGISTRY)
+    calls = _calls_per_fixer(recorder, monkeypatch)
+    for fixer_id, actions in calls.items():
+        if fixer_id in S3_FIXERS:
+            blocked = sorted(
+                a
+                for a in actions
+                if not _effective_allow(a, "arn:aws:s3:::mscan-demo-cov")
+            )
+            assert not blocked, f"{fixer_id} needs {blocked}"
+        else:
+            # Nothing outside S3 may be allowed, on any kind of resource.
+            leaked = sorted(
+                a for a in actions if any(_effective_allow(a, r) for r in PROBE_ARNS)
+            )
+            assert actions, f"{fixer_id} made no AWS calls; test proves nothing"
+            assert not leaked, f"{fixer_id} would still be allowed: {leaked}"
+
+
+def test_remediator_policy_is_exactly_the_s3_demo_scope() -> None:
+    policy = json.loads((IAM_DIR / "remediator_policy.json").read_text())
+    assert {s["Effect"] for s in policy["Statement"]} == {"Allow"}
+    assert _allowed("remediator_policy.json") == S3_ACTIONS
+    for st in policy["Statement"]:
+        assert _as_list(st["Resource"]) == [DEMO_BUCKET_ARN]
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        "cloudtrail:StartLogging",
+        "cloudtrail:StopLogging",
+        "cloudtrail:UpdateTrail",
+        "rds:ModifyDBInstance",
+        "ec2:RevokeSecurityGroupIngress",
+        "ec2:AuthorizeSecurityGroupIngress",
+        "ec2:EnableEbsEncryptionByDefault",
+        "ec2:DisableEbsEncryptionByDefault",
+        "iam:UpdateAccountPasswordPolicy",
+        "iam:DeleteAccountPasswordPolicy",
+        "iam:CreateUser",
+        "sts:AssumeRole",
+        "s3:DeleteBucket",
+        "s3:PutObject",
+        "s3:PutBucketAcl",
+    ],
+)
+def test_non_s3_and_unlisted_actions_are_denied(action) -> None:
+    for resource in ("*", "arn:aws:s3:::mscan-demo-x"):
+        assert not _effective_allow(action, resource)
+    boundary = json.loads((IAM_DIR / "permission_boundary.json").read_text())
+    assert _decision(boundary, action, "*") == "deny", "boundary must deny explicitly"
+
+
+@pytest.mark.parametrize("action", sorted(S3_ACTIONS))
+def test_s3_actions_only_on_demo_buckets(action) -> None:
+    assert _effective_allow(action, "arn:aws:s3:::mscan-demo-bucket-1")
+    for other in ("arn:aws:s3:::prod-data", "arn:aws:s3:::my-mscan-demo-x", "*"):
+        assert not _effective_allow(action, other), other
+    boundary = json.loads((IAM_DIR / "permission_boundary.json").read_text())
+    assert _decision(boundary, action, "arn:aws:s3:::prod-data") == "deny"
+
+
+def test_trust_policy_allows_only_the_scanner_user_with_mfa() -> None:
+    trust = json.loads((IAM_DIR / "remediator_trust_policy.json").read_text())
+    [st] = trust["Statement"]
+    assert st["Effect"] == "Allow" and st["Action"] == "sts:AssumeRole"
+    assert st["Principal"] == {"AWS": f"arn:aws:iam::{ACCOUNT}:user/mscan-scanner"}
+    assert st["Condition"] == {"Bool": {"aws:MultiFactorAuthPresent": "true"}}
+
+
+def test_scanner_may_only_assume_the_remediator_role_with_mfa() -> None:
+    doc = json.loads((IAM_DIR / "scanner_assume_remediator_policy.json").read_text())
+    [st] = doc["Statement"]
+    assert st["Effect"] == "Allow"
+    assert _as_list(st["Action"]) == ["sts:AssumeRole"]
+    assert _as_list(st["Resource"]) == [f"arn:aws:iam::{ACCOUNT}:role/mscan-remediator"]
+    assert st["Condition"] == {"Bool": {"aws:MultiFactorAuthPresent": "true"}}
+
+
+def test_no_placeholders_left_in_policy_files() -> None:
+    for path in IAM_DIR.glob("*.json"):
+        assert "<" not in path.read_text(), f"{path.name} still has a placeholder"
 
 
 def test_permission_boundary_allows_what_the_remediator_policy_allows() -> None:
@@ -201,9 +369,11 @@ def test_policy_files_are_valid_and_have_no_wildcard_actions() -> None:
         "scanner_policy.json",
         "remediator_policy.json",
         "permission_boundary.json",
+        "remediator_trust_policy.json",
+        "scanner_assume_remediator_policy.json",
     ):
         policy = json.loads((IAM_DIR / name).read_text())
         assert policy["Version"] == "2012-10-17"
         for st in policy["Statement"]:
-            for action in st.get("Action", []) + st.get("NotAction", []):
+            for action in _as_list(st.get("Action")) + _as_list(st.get("NotAction")):
                 assert "*" not in action, f"{name}: {action}"

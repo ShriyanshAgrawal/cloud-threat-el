@@ -2,58 +2,20 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "MscanS3DemoBuckets",
+      "Sid": "MscanS3DemoBucketsOnly",
       "Effect": "Allow",
       "Action": [
-        "s3:PutBucketPublicAccessBlock", "s3:PutBucketVersioning",
-        "s3:PutEncryptionConfiguration", "s3:PutBucketPolicy", "s3:DeleteBucketPolicy",
-        "s3:GetBucketPublicAccessBlock", "s3:GetBucketVersioning",
-        "s3:GetEncryptionConfiguration", "s3:GetBucketPolicy"
+        "s3:PutBucketPublicAccessBlock",
+        "s3:PutBucketVersioning",
+        "s3:PutEncryptionConfiguration",
+        "s3:PutBucketPolicy",
+        "s3:DeleteBucketPolicy",
+        "s3:GetBucketPublicAccessBlock",
+        "s3:GetBucketVersioning",
+        "s3:GetEncryptionConfiguration",
+        "s3:GetBucketPolicy"
       ],
       "Resource": "arn:aws:s3:::mscan-demo-*"
-    },
-    {
-      "Sid": "MscanCloudTrailDemoTrails",
-      "Effect": "Allow",
-      "Action": [
-        "cloudtrail:StartLogging", "cloudtrail:StopLogging", "cloudtrail:UpdateTrail",
-        "cloudtrail:GetTrail", "cloudtrail:GetTrailStatus"
-      ],
-      "Resource": "arn:aws:cloudtrail:*:*:trail/mscan-demo-*"
-    },
-    {
-      "Sid": "MscanRdsDemoInstances",
-      "Effect": "Allow",
-      "Action": ["rds:ModifyDBInstance", "rds:DescribeDBInstances"],
-      "Resource": "arn:aws:rds:*:*:db:mscan-demo-*"
-    },
-    {
-      "Sid": "MscanSecurityGroupsTaggedDemo",
-      "Effect": "Allow",
-      "Action": [
-        "ec2:RevokeSecurityGroupIngress", "ec2:AuthorizeSecurityGroupIngress"
-      ],
-      "Resource": "arn:aws:ec2:*:*:security-group/*",
-      "Condition": {
-        "StringLike": { "aws:ResourceTag/Name": "mscan-demo-*" }
-      }
-    },
-    {
-      "Sid": "MscanEc2Describe",
-      "Effect": "Allow",
-      "Action": ["ec2:DescribeSecurityGroups"],
-      "Resource": "*"
-    },
-    {
-      "Sid": "MscanAccountWideSettings",
-      "Effect": "Allow",
-      "Action": [
-        "iam:UpdateAccountPasswordPolicy", "iam:DeleteAccountPasswordPolicy",
-        "iam:GetAccountPasswordPolicy",
-        "ec2:EnableEbsEncryptionByDefault", "ec2:DisableEbsEncryptionByDefault",
-        "ec2:GetEbsEncryptionByDefault"
-      ],
-      "Resource": "*"
     }
   ]
 }

@@ -5,7 +5,7 @@
       "Sid": "AllowScannerUserWithMfa",
       "Effect": "Allow",
       "Principal": {
-        "AWS": "arn:aws:iam::<ACCOUNT_ID>:user/<SCANNER_USER>"
+        "AWS": "arn:aws:iam::283912199541:user/mscan-scanner"
       },
       "Action": "sts:AssumeRole",
       "Condition": {

@@ -5,7 +5,7 @@
       "Sid": "AssumeRemediatorWithMfaOnly",
       "Effect": "Allow",
       "Action": "sts:AssumeRole",
-      "Resource": "arn:aws:iam::<ACCOUNT_ID>:role/mscan-remediator",
+      "Resource": "arn:aws:iam::283912199541:role/mscan-remediator",
       "Condition": {
         "Bool": {
           "aws:MultiFactorAuthPresent": "true"
