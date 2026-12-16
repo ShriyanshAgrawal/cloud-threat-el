@@ -48,6 +48,22 @@ def clear(args) -> None:
         if sim_ioc:
             print(f"  [OK] Removed {sim_ioc} simulation IOC(s) (Honeytoken/Demo sources)")
 
+        # Also remove your current public IP from the IOC table regardless of source,
+        # since the honeytoken mechanism always inserts it and it may have been
+        # re-inserted between cleanup attempts.
+        try:
+            import requests
+            my_ip = requests.get("https://api.ipify.org", timeout=5).text.strip()
+            if my_ip:
+                removed_ip = conn.execute(
+                    text("DELETE FROM iocs WHERE indicator = :ip"),
+                    {"ip": my_ip}
+                ).rowcount
+                if removed_ip:
+                    print(f"  [OK] Removed {removed_ip} IOC(s) for your public IP ({my_ip})")
+        except Exception:
+            pass  # offline or rate-limited — not critical
+
         # Remove simulation honeytokens
         ht = conn.execute(
             text("DELETE FROM honeytokens WHERE label LIKE '%sim-killchain%' OR label LIKE '%[sim%'")
