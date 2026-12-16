@@ -18,3 +18,7 @@ reports/output/
 *.sqlite
 *.sqlite3
 *.db
+# test/coverage and runtime artifacts
+.coverage
+htmlcov/
+snapshots/
