@@ -1,0 +1,26 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "MscanReadOnly",
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListAllMyBuckets", "s3:GetBucketPublicAccessBlock", "s3:GetBucketAcl",
+        "s3:GetBucketPolicy", "s3:GetBucketPolicyStatus", "s3:GetBucketVersioning",
+        "s3:GetBucketLogging", "s3:GetBucketEncryption",
+        "iam:GenerateCredentialReport", "iam:GetCredentialReport",
+        "iam:ListUsers", "iam:ListPolicies", "iam:GetPolicy", "iam:GetPolicyVersion",
+        "iam:ListAttachedUserPolicies", "iam:GetAccountPasswordPolicy",
+        "iam:ListAccessKeys", "iam:ListMFADevices",
+        "ec2:DescribeSecurityGroups", "ec2:DescribeVpcs", "ec2:DescribeSubnets",
+        "ec2:DescribeInstances", "ec2:DescribeFlowLogs",
+        "ec2:GetEbsEncryptionByDefault",
+        "rds:DescribeDBInstances",
+        "cloudtrail:DescribeTrails", "cloudtrail:GetTrailStatus",
+        "cloudtrail:GetEventSelectors", "cloudtrail:LookupEvents",
+        "sts:GetCallerIdentity"
+      ],
+      "Resource": "*"
+    }
+  ]
+}

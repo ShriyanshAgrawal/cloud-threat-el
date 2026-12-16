@@ -1,0 +1,35 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "MscanRemediatorDemoPrefix",
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutBucketPublicAccessBlock", "s3:DeletePublicAccessBlock",
+        "s3:PutBucketVersioning", "s3:PutBucketEncryption", "s3:DeleteBucketEncryption",
+        "s3:PutBucketPolicy", "s3:DeleteBucketPolicy",
+        "cloudtrail:StartLogging", "cloudtrail:StopLogging", "cloudtrail:UpdateTrail",
+        "iam:UpdateAccountPasswordPolicy", "iam:DeleteAccountPasswordPolicy",
+        "rds:ModifyDBInstance",
+        "ec2:RevokeSecurityGroupIngress", "ec2:AuthorizeSecurityGroupIngress",
+        "ec2:EnableEbsEncryptionByDefault", "ec2:DisableEbsEncryptionByDefault"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringLike": {
+          "aws:ResourceTag/Name": "mscan-demo-*"
+        }
+      }
+    },
+    {
+      "Sid": "MscanRemediatorAccountWide",
+      "Effect": "Allow",
+      "Action": [
+        "iam:UpdateAccountPasswordPolicy", "iam:DeleteAccountPasswordPolicy",
+        "ec2:EnableEbsEncryptionByDefault", "ec2:DisableEbsEncryptionByDefault",
+        "ec2:GetEbsEncryptionByDefault"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
