@@ -78,7 +78,18 @@ def create_plan(
 
     # Load the fixer to compute the dry-run diff
     fixer = _load_fixer(fixer_id, finding)
-    diff_before, diff_after, blast_radius = fixer.plan_diff()
+    try:
+        diff_before, diff_after, blast_radius = fixer.plan_diff()
+    except Exception as exc:
+        # No plan from an unreadable before-state; record why (no secrets in exc).
+        append_audit(
+            "Finding",
+            finding_id,
+            "PLAN_BLOCKED",
+            created_by,
+            {"fixer_id": fixer_id, "reason": str(exc)},
+        )
+        raise
     terraform_patch = fixer.to_terraform()  # R12: keep the fix as code
 
     plan = RemediationPlanRow(

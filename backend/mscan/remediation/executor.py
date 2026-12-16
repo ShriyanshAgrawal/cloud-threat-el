@@ -18,11 +18,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from botocore.exceptions import ClientError
-
 from mscan.audit.hashchain import append_audit
 from mscan.core.config import settings
 from mscan.core.errors import (
+    MfaRequiredError,
     RemediationError,
     RemediatorCredentialError,
     SafetyError,
@@ -87,14 +86,13 @@ def _check_safety(plan: RemediationPlanRow, finding, force: bool = False) -> Non
         )
 
 
-_EXPIRED_CODES = {"ExpiredToken", "ExpiredTokenException", "RequestExpired"}
-
-
 def _credentials_expired(exc: Exception) -> bool:
-    return (
-        isinstance(exc, ClientError)
-        and exc.response.get("Error", {}).get("Code") in _EXPIRED_CODES
-    )
+    return fixer_base.is_expired(exc)
+
+
+def _blocked(plan_id: str, event: str, actor: str, details: dict) -> None:
+    """Audit an operation that was refused or stopped before changing AWS."""
+    append_audit("RemediationPlan", plan_id, event, actor, details)
 
 
 def _require_remediator_session(plan_id: str, action: str, actor: str) -> None:
@@ -139,14 +137,44 @@ def execute_plan(
 
     fixer = _load_fixer(plan.fixer_id, finding)
 
-    # Condition 2 — snapshot immediately before apply
+    # Condition 2: a complete, validated snapshot immediately before apply.
+    # Any read failure stops here; nothing is stored and nothing is changed.
     try:
         snapshot_data = fixer.snapshot_current()
-        snapshot_ref = save_snapshot(plan_id, snapshot_data)
-        plan.snapshot_ref = snapshot_ref
-        save_plan(plan)
+    except RemediatorCredentialError as exc:
+        _blocked(
+            plan_id,
+            "BLOCKED_SNAPSHOT_FAILED",
+            actor,
+            {"stage": "snapshot", "reason": str(exc)},
+        )
+        raise
     except Exception as exc:
-        raise RemediationError(f"Snapshot failed: {exc}") from exc
+        _blocked(
+            plan_id,
+            "BLOCKED_SNAPSHOT_FAILED",
+            actor,
+            {
+                "stage": "snapshot",
+                "reason": str(exc),
+                "error_code": fixer_base.error_code(exc),
+            },
+        )
+        raise RemediationError(f"Snapshot failed, nothing was changed: {exc}") from None
+    problem = fixer.snapshot_problem(snapshot_data)
+    if problem:
+        _blocked(
+            plan_id,
+            "BLOCKED_INCOMPLETE_SNAPSHOT",
+            actor,
+            {"stage": "snapshot", "reason": problem},
+        )
+        raise RemediationError(
+            f"Snapshot is incomplete ({problem}); nothing was changed."
+        )
+    snapshot_ref = save_snapshot(plan_id, snapshot_data)
+    plan.snapshot_ref = snapshot_ref
+    save_plan(plan)
 
     # Mark EXECUTING
     plan.state = "EXECUTING"
@@ -207,8 +235,37 @@ def rollback_plan(
 
     from mscan.remediation.snapshot import load_snapshot
 
-    snapshot = load_snapshot(plan.snapshot_ref)
-    fixer.rollback(snapshot)
+    try:
+        snapshot = load_snapshot(plan.snapshot_ref)
+    except (OSError, ValueError) as exc:
+        _blocked(
+            plan_id,
+            "ROLLBACK_BLOCKED",
+            actor,
+            {"reason": f"snapshot unavailable: {type(exc).__name__}"},
+        )
+        raise RemediationError(
+            f"Rollback refused: snapshot {plan.snapshot_ref} is unavailable."
+        ) from None
+    problem = fixer.snapshot_problem(snapshot)
+    if problem:
+        _blocked(plan_id, "ROLLBACK_BLOCKED", actor, {"reason": problem})
+        raise RemediationError(f"Rollback refused: incomplete snapshot ({problem}).")
+    try:
+        fixer.rollback(snapshot)
+    except RemediatorCredentialError as exc:
+        _blocked(plan_id, "ROLLBACK_FAILED", actor, {"reason": str(exc)})
+        raise
+    except Exception as exc:
+        code = fixer_base.error_code(exc)
+        _blocked(plan_id, "ROLLBACK_FAILED", actor, {"error_code": code})
+        if _credentials_expired(exc):
+            end_remediator_session()
+            raise MfaRequiredError(
+                "AWS reports the remediator credentials as expired during rollback. "
+                "Enter a new MFA code and roll back again."
+            ) from None
+        raise RemediationError(f"Rollback failed ({code}): {exc}") from None
 
     plan.state = "ROLLED_BACK"
     save_plan(plan)

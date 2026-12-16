@@ -135,6 +135,9 @@ def test_fixer_fixes_is_idempotent_and_rolls_back(fixer_id: str) -> None:
     assert fixer.snapshot_current() == fixed
 
     fixer.rollback(original)
+    if fixer_id == "s3_enable_versioning" and original == {"Status": None}:
+        # S3 cannot un-version a bucket; Suspended is the closest restorable state.
+        original = {"Status": "Suspended"}
     assert _canon(fixer.snapshot_current()) == _canon(original), (
         "rollback must restore the snapshot"
     )
