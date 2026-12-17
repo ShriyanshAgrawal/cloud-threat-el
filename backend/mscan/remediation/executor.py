@@ -31,7 +31,7 @@ from mscan.db.models import RemediationPlanRow
 from mscan.db.repo import get_plan, get_result_by_id, save_plan
 from mscan.remediation.approvals import assert_approved
 from mscan.remediation.fixers import _base as fixer_base
-from mscan.remediation.planner import _load_fixer
+from mscan.remediation.planner import _load_fixer, ensure_fixer_enabled
 from mscan.remediation.snapshot import save_snapshot
 from mscan.remediation.tag_guard import assert_not_ignored
 
@@ -128,6 +128,10 @@ def execute_plan(
     if finding is None:
         raise RemediationError(f"Finding {plan.finding_id} not found")
 
+    # Real AWS: only AWS_ENABLED_FIXERS, refused before any AWS call.
+    ensure_fixer_enabled(
+        plan.fixer_id, "RemediationPlan", plan_id, "BLOCKED_NOT_ENABLED", actor
+    )
     # Safety checks (raises on failure — no AWS calls made yet)
     _check_safety(plan, finding, force=force)
     # Live tag check. Applies even with force: the override covers the name prefix only.
@@ -229,6 +233,9 @@ def rollback_plan(
         raise RemediationError(f"Plan {plan_id} has no snapshot; cannot roll back")
 
     finding = get_result_by_id(plan.finding_id)
+    ensure_fixer_enabled(
+        plan.fixer_id, "RemediationPlan", plan_id, "ROLLBACK_BLOCKED", actor
+    )
     # Rollback changes AWS too, so it needs the same remediator credentials.
     _require_remediator_session(plan_id, "rollback", actor)
     fixer = _load_fixer(plan.fixer_id, finding)

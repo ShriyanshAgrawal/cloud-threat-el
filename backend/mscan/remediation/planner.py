@@ -12,7 +12,8 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from mscan.audit.hashchain import append_audit
-from mscan.core.errors import RemediationError
+from mscan.core.config import settings
+from mscan.core.errors import FixerNotEnabledError, RemediationError
 from mscan.db.models import CheckResultRow, RemediationPlanRow
 from mscan.db.repo import get_result_by_id, save_plan
 
@@ -39,6 +40,28 @@ FIXER_TIERS: dict[str, int] = {
 }
 
 
+NOT_ENABLED_REASON = "Fixer not enabled in the initial AWS scope (S3 only)."
+
+
+def ensure_fixer_enabled(
+    fixer_id: str, entity: str, entity_id: str, event: str, actor: str
+) -> None:
+    """In AWS mode refuse fixers outside AWS_ENABLED_FIXERS, before any AWS call.
+
+    Moto mode allows every fixer. The refusal is written to the audit trail.
+    """
+    if settings.demo_backend == "moto" or fixer_id in settings.enabled_fixers:
+        return
+    append_audit(
+        entity,
+        entity_id,
+        event,
+        actor,
+        {"fixer_id": fixer_id, "reason": NOT_ENABLED_REASON},
+    )
+    raise FixerNotEnabledError(f"{NOT_ENABLED_REASON} ({fixer_id})")
+
+
 def create_plan(
     finding_id: str, created_by: str = "mscan", override: bool = False
 ) -> RemediationPlanRow:
@@ -62,6 +85,9 @@ def create_plan(
         raise RemediationError(
             f"Finding {finding_id} ({finding.check_id}) has no fixer registered"
         )
+
+    # Real AWS is limited to AWS_ENABLED_FIXERS (S3 only). Checked before any AWS call.
+    ensure_fixer_enabled(fixer_id, "Finding", finding_id, "PLAN_BLOCKED", created_by)
 
     # Condition 4: never plan a change for a resource tagged mscan:ignore=true.
     from mscan.remediation.tag_guard import assert_not_ignored

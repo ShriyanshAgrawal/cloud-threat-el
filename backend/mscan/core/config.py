@@ -30,6 +30,11 @@ class Settings(BaseSettings):
     remediator_role_arn: str | None = None
     mfa_serial_number: str | None = None  # MFA device ARN of the AWS_PROFILE user
     remediator_session_seconds: int = 3600  # must not exceed the role's max session
+    # Fixers allowed to run against real AWS. Moto mode always allows all of them.
+    aws_enabled_fixers: str = (
+        "s3_block_public_access,s3_enable_versioning,"
+        "s3_enable_default_encryption,s3_enforce_tls_policy"
+    )
     db_url: str = "sqlite:///mscan.db"
     demo_backend: Literal["aws", "moto"] = "aws"
     moto_endpoint_url: str = "http://127.0.0.1:5001"
@@ -71,6 +76,11 @@ class Settings(BaseSettings):
         if self.regions == "all":
             return None
         return _comma_separated(self.regions)
+
+    @property
+    def enabled_fixers(self) -> tuple[str, ...]:
+        """Fixers permitted on real AWS (AWS_ENABLED_FIXERS)."""
+        return _comma_separated(self.aws_enabled_fixers)
 
     @property
     def allowed_prefixes(self) -> tuple[str, ...]:

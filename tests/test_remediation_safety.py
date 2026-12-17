@@ -24,6 +24,39 @@ os.environ.setdefault("AWS_SESSION_TOKEN", "testing")
 os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
 
 
+@pytest.fixture(autouse=True)
+def audit_db(tmp_path, monkeypatch):
+    """Audit entries written by these tests go to a temp database, never mscan.db."""
+    import mscan.db.repo as repo
+
+    monkeypatch.setattr(repo.settings, "db_url", f"sqlite:///{tmp_path / 'safety.db'}")
+    repo._engine = None
+    yield tmp_path / "safety.db"
+    if repo._engine is not None:
+        repo._engine.dispose()
+    repo._engine = None
+
+
+def test_audit_writes_go_to_the_temporary_database(audit_db) -> None:
+    import mscan.db.repo as repo
+    from mscan.audit.hashchain import append_audit
+
+    append_audit("RemediationPlan", "plan-abc", "REFUSED_TIER3", "executor", {})
+    assert repo.settings.db_url.endswith("safety.db")
+    assert audit_db.exists()
+    assert [r.resource_id for r in repo.get_audit_log()] == ["plan-abc"]
+
+
+def test_the_real_mscan_db_cannot_be_opened_by_tests(monkeypatch) -> None:
+    import mscan.db.repo as repo
+
+    monkeypatch.setattr(repo.settings, "db_url", "sqlite:///mscan.db")
+    repo._engine = None
+    with pytest.raises(RuntimeError, match="real database"):
+        repo.get_audit_log()
+    repo._engine = None
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

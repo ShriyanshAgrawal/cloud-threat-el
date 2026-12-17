@@ -27,3 +27,7 @@ class MfaRequiredError(RemediatorCredentialError):
 
 class ScannerIdentityError(MscanError):
     """The scanner session is not the read-only scanner identity."""
+
+
+class FixerNotEnabledError(SafetyError):
+    """The fixer is outside the remediation scope enabled for real AWS."""

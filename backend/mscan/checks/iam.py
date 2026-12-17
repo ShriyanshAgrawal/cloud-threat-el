@@ -377,7 +377,7 @@ def _star_star(ctx: CheckContext) -> Iterator[CheckResult]:
     pager = iam.get_paginator("list_policies")
     for page in pager.paginate(Scope="Local"):
         for pol in page.get("Policies", []):
-            arn = pol["PolicyArn"]
+            arn = pol["Arn"]  # list_policies returns "Arn", not "PolicyArn"
             version = iam.get_policy(PolicyArn=arn)["Policy"]["DefaultVersionId"]
             doc = iam.get_policy_version(PolicyArn=arn, VersionId=version)[
                 "PolicyVersion"

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from flask import Blueprint, jsonify, request, send_file
 
-from mscan.core.errors import RemediatorCredentialError
+from mscan.core.errors import FixerNotEnabledError, RemediatorCredentialError
 
 bp = Blueprint("mscan", __name__, url_prefix="/api")
 
@@ -200,6 +200,10 @@ def create_plans():
                     "blast_radius": p.blast_radius,
                 }
             )
+        except FixerNotEnabledError as exc:
+            errors.append(
+                {"finding_id": fid, "error": str(exc), "code": "fixer_not_enabled"}
+            )
         except RemediatorCredentialError as exc:
             errors.append(
                 {"finding_id": fid, "error": str(exc), "code": "mfa_required"}
@@ -286,6 +290,8 @@ def execute(plan_id: str):
         return jsonify({"plan_id": plan_id, "state": p.state, "status": "success"})
     except RemediatorCredentialError as exc:
         return jsonify({"error": str(exc), "status": "mfa_required"}), 401
+    except FixerNotEnabledError as exc:
+        return jsonify({"error": str(exc), "status": "fixer_not_enabled"}), 403
     except (ApprovalError, SafetyError) as exc:
         return jsonify({"error": str(exc), "status": "refused"}), 403
     except Exception as exc:
