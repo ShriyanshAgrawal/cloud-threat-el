@@ -25,7 +25,8 @@ def verify_plan(plan_id: str, actor: str = "mscan") -> RemediationPlanRow:
     plan = get_plan(plan_id)
     if plan is None:
         raise RemediationError(f"Plan {plan_id} not found")
-    if plan.state != "EXECUTED":
+    # FAILED_VERIFY may be re-checked: verification is a read-only rescan.
+    if plan.state not in ("EXECUTED", "FAILED_VERIFY"):
         raise RemediationError(
             f"Plan {plan_id} is in state {plan.state}; expected EXECUTED"
         )

@@ -338,6 +338,19 @@ def _enc(ctx: CheckContext) -> Iterator[CheckResult]:
                 raise
 
 
+def _denies_insecure_transport(st: dict) -> bool:
+    """A Deny on aws:SecureTransport = false (the documented TLS-only pattern)."""
+    if st.get("Effect") != "Deny":
+        return False
+    condition = st.get("Condition") or {}
+    for operator in ("Bool", "BoolIfExists"):
+        value = (condition.get(operator) or {}).get("aws:SecureTransport")
+        values = value if isinstance(value, list) else [value]
+        if any(str(v).lower() == "false" for v in values):
+            return True
+    return False
+
+
 @check(
     "s3.tls_policy",
     "s3",
@@ -352,11 +365,10 @@ def _tls(ctx: CheckContext) -> Iterator[CheckResult]:
         name = b["Name"]
         try:
             policy = json.loads(s3.get_bucket_policy(Bucket=name)["Policy"])
-            deny_tls = any(
-                st.get("Effect") == "Deny"
-                and "s3:SecureTransport" in str(st.get("Condition", ""))
-                for st in policy.get("Statement", [])
-            )
+            statements = policy.get("Statement", [])
+            if isinstance(statements, dict):
+                statements = [statements]
+            deny_tls = any(_denies_insecure_transport(st) for st in statements)
             yield CheckResult(
                 check_id="s3.tls_policy",
                 service="s3",

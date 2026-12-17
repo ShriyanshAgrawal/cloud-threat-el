@@ -180,7 +180,7 @@ export default function Posture() {
                                         onClick={() => setSelectedPlan(selectedPlan === p.id ? "" : p.id)}>
                                         {selectedPlan === p.id ? "Hide" : "Review"}</button>{" "}
                                     {p.state === "APPROVED" && <button onClick={() => act(p.id, "execute")}>Execute</button>}
-                                    {p.state === "EXECUTED" && <button onClick={() => act(p.id, "verify")}>Verify</button>}{" "}
+                                    {(p.state === "EXECUTED" || p.state === "FAILED_VERIFY") && <button onClick={() => act(p.id, "verify")}>Verify</button>}{" "}
                                     {(p.state === "EXECUTED" || p.state === "VERIFIED" || p.state === "FAILED_VERIFY") && <button className="btn-secondary"
                                         onClick={() => act(p.id, "rollback")}>Rollback</button>}
                                 </td>
