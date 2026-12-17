@@ -18,6 +18,34 @@
       "Resource": "arn:aws:s3:::mscan-demo-*"
     },
     {
+      "Sid": "AllowReadSecurityGroups",
+      "Effect": "Allow",
+      "Action": ["ec2:DescribeSecurityGroups"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "AllowChangeDemoSecurityGroups",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:RevokeSecurityGroupIngress",
+        "ec2:AuthorizeSecurityGroupIngress"
+      ],
+      "Resource": "arn:aws:ec2:*:283912199541:security-group/*",
+      "Condition": {
+        "StringLike": { "aws:ResourceTag/Name": "mscan-demo-*" }
+      }
+    },
+    {
+      "Sid": "AllowEbsDefaultEncryption",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:GetEbsEncryptionByDefault",
+        "ec2:EnableEbsEncryptionByDefault",
+        "ec2:DisableEbsEncryptionByDefault"
+      ],
+      "Resource": "*"
+    },
+    {
       "Sid": "DenyAllOtherActions",
       "Effect": "Deny",
       "NotAction": [
@@ -29,7 +57,13 @@
         "s3:GetBucketPublicAccessBlock",
         "s3:GetBucketVersioning",
         "s3:GetEncryptionConfiguration",
-        "s3:GetBucketPolicy"
+        "s3:GetBucketPolicy",
+        "ec2:DescribeSecurityGroups",
+        "ec2:RevokeSecurityGroupIngress",
+        "ec2:AuthorizeSecurityGroupIngress",
+        "ec2:GetEbsEncryptionByDefault",
+        "ec2:EnableEbsEncryptionByDefault",
+        "ec2:DisableEbsEncryptionByDefault"
       ],
       "Resource": "*"
     },
@@ -48,6 +82,18 @@
         "s3:GetBucketPolicy"
       ],
       "NotResource": "arn:aws:s3:::mscan-demo-*"
+    },
+    {
+      "Sid": "DenySecurityGroupChangesOutsideDemo",
+      "Effect": "Deny",
+      "Action": [
+        "ec2:RevokeSecurityGroupIngress",
+        "ec2:AuthorizeSecurityGroupIngress"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringNotLike": { "aws:ResourceTag/Name": "mscan-demo-*" }
+      }
     }
   ]
 }

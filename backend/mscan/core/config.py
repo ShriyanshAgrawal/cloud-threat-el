@@ -33,7 +33,8 @@ class Settings(BaseSettings):
     # Fixers allowed to run against real AWS. Moto mode always allows all of them.
     aws_enabled_fixers: str = (
         "s3_block_public_access,s3_enable_versioning,"
-        "s3_enable_default_encryption,s3_enforce_tls_policy"
+        "s3_enable_default_encryption,s3_enforce_tls_policy,"
+        "sg_revoke_open_admin_ports,ebs_enable_default_encryption"
     )
     db_url: str = "sqlite:///mscan.db"
     demo_backend: Literal["aws", "moto"] = "aws"

@@ -93,16 +93,20 @@ aws iam put-user-policy --user-name mscan-scanner --policy-name mscan-assume --p
    `REMEDIATOR_SESSION_SECONDS` must not exceed the role's maximum session duration
    (1 hour by default).
 
-**Initial real-AWS scope: S3 demo buckets only.** The remediator policy and the permission
-boundary allow just the nine S3 actions the four S3 fixers use (block public access,
-versioning, default encryption, TLS-only bucket policy), and only on
-`arn:aws:s3:::mscan-demo-*`. The boundary explicitly denies every other action and those
-S3 actions on any other bucket. CloudTrail, RDS, security group, IAM password policy and EBS
-encryption fixes still work in moto, but on AWS they are denied by IAM: their plans fail with
-AccessDenied and change nothing. To enable one later, add its actions to both
-`iam/remediator_policy.json` and `iam/permission_boundary.json` and update the tests in
-`tests/test_iam_policy_coverage.py`. Separately, the executor still refuses resources
-without the `mscan-demo-` prefix unless you pass `--i-know-what-im-doing`.
+**Real-AWS remediation scope.** The remediator policy and permission boundary allow only:
+
+- the nine S3 actions the four S3 fixers use, on `arn:aws:s3:::mscan-demo-*` buckets;
+- `ec2:DescribeSecurityGroups` (read-only; AWS cannot scope it to resources), and
+  revoking/re-adding ingress rules only on security groups tagged `Name=mscan-demo-*`;
+- reading and switching EBS default encryption (an account-wide setting).
+
+The boundary explicitly denies every other action, S3 actions on other buckets, and
+security-group changes without the demo tag. `AWS_ENABLED_FIXERS` must list the same six
+fixers; the other five (CloudTrail, RDS, IAM password policy, IMDSv2, ...) are refused on
+AWS before any call and still work in moto. The executor's own checks stay on top: a
+security group is only changed if its name starts with `mscan-demo-`, and EBS default
+encryption is account-wide and tier 2, so approve it with the impact acknowledgement and
+execute it from the CLI with `mscan execute <plan-id> --i-know-what-im-doing`.
 
 The policies were checked by recording every API call the code makes under moto and
 comparing it with the policy files (`tests/test_iam_policy_coverage.py`). moto does not

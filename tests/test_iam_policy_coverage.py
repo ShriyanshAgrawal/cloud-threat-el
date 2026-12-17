@@ -195,7 +195,7 @@ def _calls_per_fixer(recorder, monkeypatch) -> dict[str, set[str]]:
     return calls
 
 
-# --- Initial real-AWS scope: S3 demo buckets only ---------------------------------
+# --- Real-AWS scope: S3 demo buckets, demo security groups, EBS default encryption --
 
 ACCOUNT = "283912199541"
 S3_ACTIONS = {
@@ -209,7 +209,17 @@ S3_ACTIONS = {
     "s3:GetEncryptionConfiguration",
     "s3:GetBucketPolicy",
 }
+SG_WRITE = {"ec2:RevokeSecurityGroupIngress", "ec2:AuthorizeSecurityGroupIngress"}
+EBS_ACTIONS = {
+    "ec2:GetEbsEncryptionByDefault",
+    "ec2:EnableEbsEncryptionByDefault",
+    "ec2:DisableEbsEncryptionByDefault",
+}
+ALL_ACTIONS = S3_ACTIONS | SG_WRITE | EBS_ACTIONS | {"ec2:DescribeSecurityGroups"}
 DEMO_BUCKET_ARN = "arn:aws:s3:::mscan-demo-*"
+SG_ARN = f"arn:aws:ec2:ap-south-1:{ACCOUNT}:security-group/sg-0123456789abcdef0"
+DEMO_TAG = {"aws:ResourceTag/Name": "mscan-demo-sg"}
+PROD_TAG = {"aws:ResourceTag/Name": "prod-web"}
 
 
 def _as_list(value) -> list[str]:
@@ -220,7 +230,24 @@ def _matches(patterns, value: str) -> bool:
     return any(fnmatch.fnmatchcase(value, p) for p in _as_list(patterns))
 
 
-def _statement_applies(st: dict, action: str, resource: str) -> bool:
+def _condition_holds(condition: dict, ctx: dict) -> bool:
+    """StringLike / StringNotLike only; anything else is unsupported (fail the test)."""
+    for operator, pairs in condition.items():
+        for key, patterns in pairs.items():
+            present = key in ctx
+            if operator == "StringLike":
+                if not (present and _matches(patterns, ctx[key])):
+                    return False
+            elif operator == "StringNotLike":
+                # negated operators match when the key is absent
+                if present and _matches(patterns, ctx[key]):
+                    return False
+            else:
+                raise AssertionError(f"evaluator does not support {operator}")
+    return True
+
+
+def _statement_applies(st: dict, action: str, resource: str, ctx: dict) -> bool:
     if "Action" in st and not _matches(st["Action"], action):
         return False
     if "NotAction" in st and _matches(st["NotAction"], action):
@@ -229,35 +256,36 @@ def _statement_applies(st: dict, action: str, resource: str) -> bool:
         return False
     if "NotResource" in st and _matches(st["NotResource"], resource):
         return False
-    return True
+    return _condition_holds(st.get("Condition", {}), ctx)
 
 
-def _decision(policy: dict, action: str, resource: str) -> str:
+def _decision(policy: dict, action: str, resource: str, ctx: dict | None = None) -> str:
     """'deny' (explicit), 'allow' or 'implicit-deny', per IAM evaluation rules."""
+    ctx = ctx or {}
     applies = [
-        s for s in policy["Statement"] if _statement_applies(s, action, resource)
+        s for s in policy["Statement"] if _statement_applies(s, action, resource, ctx)
     ]
     if any(s["Effect"] == "Deny" for s in applies):
         return "deny"
     return "allow" if any(s["Effect"] == "Allow" for s in applies) else "implicit-deny"
 
 
-def _effective_allow(action: str, resource: str) -> bool:
+def _effective_allow(action: str, resource: str, ctx: dict | None = None) -> bool:
     """Allowed only if the role policy AND the permission boundary both allow it."""
     policy = json.loads((IAM_DIR / "remediator_policy.json").read_text())
     boundary = json.loads((IAM_DIR / "permission_boundary.json").read_text())
     return (
-        _decision(policy, action, resource) == "allow"
-        and _decision(boundary, action, resource) == "allow"
+        _decision(policy, action, resource, ctx) == "allow"
+        and _decision(boundary, action, resource, ctx) == "allow"
     )
 
 
-PROBE_ARNS = (
-    "*",
-    "arn:aws:s3:::mscan-demo-cov",
-    f"arn:aws:rds:us-east-1:{ACCOUNT}:db:mscan-demo-db",
-    f"arn:aws:cloudtrail:us-east-1:{ACCOUNT}:trail/mscan-demo-trail",
-    f"arn:aws:ec2:us-east-1:{ACCOUNT}:security-group/sg-0123456789abcdef0",
+PROBE = (
+    ("*", {}),
+    ("arn:aws:s3:::mscan-demo-cov", {}),
+    (f"arn:aws:rds:us-east-1:{ACCOUNT}:db:mscan-demo-db", {}),
+    (f"arn:aws:cloudtrail:us-east-1:{ACCOUNT}:trail/mscan-demo-trail", {}),
+    (SG_ARN, DEMO_TAG),
 )
 
 S3_FIXERS = {
@@ -266,39 +294,55 @@ S3_FIXERS = {
     "s3_enable_default_encryption",
     "s3_enforce_tls_policy",
 }
+AWS_FIXERS = S3_FIXERS | {"sg_revoke_open_admin_ports", "ebs_enable_default_encryption"}
+
+
+def _where(fixer_id: str) -> tuple[str, dict]:
+    """The resource ARN and tags each enabled fixer acts on."""
+    if fixer_id in S3_FIXERS:
+        return "arn:aws:s3:::mscan-demo-cov", {}
+    if fixer_id == "sg_revoke_open_admin_ports":
+        return SG_ARN, DEMO_TAG
+    return "*", {}  # EBS default encryption is an account setting
 
 
 @mock_aws
-def test_s3_fixers_are_allowed_and_every_other_fixer_is_denied(
+def test_enabled_fixers_are_allowed_and_every_other_fixer_is_denied(
     recorder, db, monkeypatch
 ) -> None:
+    from mscan.core.config import Settings
     from mscan.remediation.fixers import FIXER_REGISTRY
 
-    assert S3_FIXERS < set(FIXER_REGISTRY)
+    assert set(Settings(_env_file=None).enabled_fixers) == AWS_FIXERS
+    assert AWS_FIXERS < set(FIXER_REGISTRY)
     calls = _calls_per_fixer(recorder, monkeypatch)
     for fixer_id, actions in calls.items():
-        if fixer_id in S3_FIXERS:
+        assert actions, f"{fixer_id} made no AWS calls; test proves nothing"
+        if fixer_id in AWS_FIXERS:
+            resource, ctx = _where(fixer_id)
             blocked = sorted(
-                a
-                for a in actions
-                if not _effective_allow(a, "arn:aws:s3:::mscan-demo-cov")
+                a for a in actions if not _effective_allow(a, resource, ctx)
             )
             assert not blocked, f"{fixer_id} needs {blocked}"
         else:
-            # Nothing outside S3 may be allowed, on any kind of resource.
             leaked = sorted(
-                a for a in actions if any(_effective_allow(a, r) for r in PROBE_ARNS)
+                a for a in actions if any(_effective_allow(a, r, c) for r, c in PROBE)
             )
-            assert actions, f"{fixer_id} made no AWS calls; test proves nothing"
             assert not leaked, f"{fixer_id} would still be allowed: {leaked}"
 
 
-def test_remediator_policy_is_exactly_the_s3_demo_scope() -> None:
+def test_remediator_policy_is_exactly_the_approved_scope() -> None:
+    assert _allowed("remediator_policy.json") == ALL_ACTIONS
+    assert _allowed("permission_boundary.json") == ALL_ACTIONS
     policy = json.loads((IAM_DIR / "remediator_policy.json").read_text())
-    assert {s["Effect"] for s in policy["Statement"]} == {"Allow"}
-    assert _allowed("remediator_policy.json") == S3_ACTIONS
     for st in policy["Statement"]:
-        assert _as_list(st["Resource"]) == [DEMO_BUCKET_ARN]
+        actions = set(_as_list(st["Action"]))
+        if actions & S3_ACTIONS:
+            assert _as_list(st["Resource"]) == [DEMO_BUCKET_ARN]
+        if actions & SG_WRITE:
+            assert st["Condition"] == {
+                "StringLike": {"aws:ResourceTag/Name": "mscan-demo-*"}
+            }
 
 
 @pytest.mark.parametrize(
@@ -308,10 +352,6 @@ def test_remediator_policy_is_exactly_the_s3_demo_scope() -> None:
         "cloudtrail:StopLogging",
         "cloudtrail:UpdateTrail",
         "rds:ModifyDBInstance",
-        "ec2:RevokeSecurityGroupIngress",
-        "ec2:AuthorizeSecurityGroupIngress",
-        "ec2:EnableEbsEncryptionByDefault",
-        "ec2:DisableEbsEncryptionByDefault",
         "iam:UpdateAccountPasswordPolicy",
         "iam:DeleteAccountPasswordPolicy",
         "iam:CreateUser",
@@ -319,11 +359,18 @@ def test_remediator_policy_is_exactly_the_s3_demo_scope() -> None:
         "s3:DeleteBucket",
         "s3:PutObject",
         "s3:PutBucketAcl",
+        "ec2:DeleteSecurityGroup",
+        "ec2:CreateSecurityGroup",
+        "ec2:RevokeSecurityGroupEgress",
+        "ec2:ModifyInstanceAttribute",
+        "ec2:RunInstances",
+        "ec2:TerminateInstances",
+        "ec2:CreateTags",
     ],
 )
-def test_non_s3_and_unlisted_actions_are_denied(action) -> None:
-    for resource in ("*", "arn:aws:s3:::mscan-demo-x"):
-        assert not _effective_allow(action, resource)
+def test_unlisted_actions_are_explicitly_denied(action) -> None:
+    for resource, ctx in PROBE:
+        assert not _effective_allow(action, resource, ctx)
     boundary = json.loads((IAM_DIR / "permission_boundary.json").read_text())
     assert _decision(boundary, action, "*") == "deny", "boundary must deny explicitly"
 
@@ -335,6 +382,23 @@ def test_s3_actions_only_on_demo_buckets(action) -> None:
         assert not _effective_allow(action, other), other
     boundary = json.loads((IAM_DIR / "permission_boundary.json").read_text())
     assert _decision(boundary, action, "arn:aws:s3:::prod-data") == "deny"
+
+
+@pytest.mark.parametrize("action", sorted(SG_WRITE))
+def test_security_group_changes_only_on_demo_tagged_groups(action) -> None:
+    assert _effective_allow(action, SG_ARN, DEMO_TAG)
+    assert not _effective_allow(action, SG_ARN, PROD_TAG)
+    assert not _effective_allow(action, SG_ARN, {})  # untagged
+    other_account = "arn:aws:ec2:ap-south-1:111122223333:security-group/sg-1"
+    assert not _effective_allow(action, other_account, DEMO_TAG)
+    boundary = json.loads((IAM_DIR / "permission_boundary.json").read_text())
+    assert _decision(boundary, action, SG_ARN, PROD_TAG) == "deny"
+    assert _decision(boundary, action, SG_ARN, {}) == "deny"
+
+
+def test_describe_security_groups_and_ebs_settings_are_allowed() -> None:
+    for action in {"ec2:DescribeSecurityGroups"} | EBS_ACTIONS:
+        assert _effective_allow(action, "*")
 
 
 def test_trust_policy_allows_only_the_scanner_user_with_mfa() -> None:

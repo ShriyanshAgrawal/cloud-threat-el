@@ -1,4 +1,4 @@
-"""Real-AWS remediation is limited to AWS_ENABLED_FIXERS (S3 only); moto allows all."""
+"""Real-AWS remediation is limited to AWS_ENABLED_FIXERS; moto allows all 11 fixers."""
 
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ S3_FIXERS = {
     "s3_enable_default_encryption",
     "s3_enforce_tls_policy",
 }
+AWS_FIXERS = S3_FIXERS | {"sg_revoke_open_admin_ports", "ebs_enable_default_encryption"}
 
 
 @pytest.fixture
@@ -42,6 +43,14 @@ def aws(monkeypatch):
     sess.end_remediator_session()
     yield
     sess.end_remediator_session()
+
+
+@pytest.fixture
+def s3_only(monkeypatch):
+    """Scope narrowed to S3, so a security-group fixer is out of scope."""
+    monkeypatch.setattr(
+        sess.settings, "aws_enabled_fixers", ",".join(sorted(S3_FIXERS))
+    )
 
 
 @pytest.fixture
@@ -123,9 +132,9 @@ def _events() -> list[tuple[str, dict]]:
 # --- configuration -----------------------------------------------------------------
 
 
-def test_default_aws_scope_is_the_four_s3_fixers() -> None:
-    assert set(Settings(_env_file=None).enabled_fixers) == S3_FIXERS
-    assert S3_FIXERS < set(FIXER_REGISTRY) and len(FIXER_REGISTRY) == 11
+def test_default_aws_scope_is_s3_security_groups_and_ebs() -> None:
+    assert set(Settings(_env_file=None).enabled_fixers) == AWS_FIXERS
+    assert AWS_FIXERS < set(FIXER_REGISTRY) and len(FIXER_REGISTRY) == 11
 
 
 def test_aws_enabled_fixers_is_configurable(monkeypatch) -> None:
@@ -141,10 +150,10 @@ def test_moto_mode_allows_all_eleven_fixers(monkeypatch) -> None:
 
 
 def test_aws_mode_rejects_every_non_s3_fixer(aws) -> None:
-    for fixer_id in sorted(set(FIXER_REGISTRY) - S3_FIXERS):
-        with pytest.raises(FixerNotEnabledError, match="S3 only"):
+    for fixer_id in sorted(set(FIXER_REGISTRY) - AWS_FIXERS):
+        with pytest.raises(FixerNotEnabledError, match="not enabled"):
             ensure_fixer_enabled(fixer_id, "Finding", "f", "PLAN_BLOCKED", "t")
-    for fixer_id in S3_FIXERS:
+    for fixer_id in AWS_FIXERS:
         ensure_fixer_enabled(fixer_id, "Finding", "f", "PLAN_BLOCKED", "t")
 
 
@@ -152,8 +161,8 @@ def test_aws_mode_rejects_every_non_s3_fixer(aws) -> None:
 
 
 @mock_aws
-def test_aws_security_group_planning_is_blocked_before_any_aws_call(
-    aws, signed, monkeypatch
+def test_out_of_scope_planning_is_blocked_before_any_aws_call(
+    aws, s3_only, signed, monkeypatch
 ) -> None:
     from mscan.remediation.planner import create_plan
 
@@ -226,7 +235,7 @@ def test_moto_security_group_planning_still_works(monkeypatch) -> None:
 
 
 @mock_aws
-def test_api_returns_a_clear_unsupported_fixer_error(aws, monkeypatch) -> None:
+def test_api_returns_a_clear_unsupported_fixer_error(aws, s3_only, monkeypatch) -> None:
     from mscan.api.app import bp
 
     monkeypatch.setattr(sess.settings, "fixture_dir", None)
@@ -249,7 +258,9 @@ def test_api_returns_a_clear_unsupported_fixer_error(aws, monkeypatch) -> None:
 
 
 @mock_aws
-def test_executor_refuses_a_non_s3_plan_on_aws(aws, signed, monkeypatch) -> None:
+def test_executor_refuses_an_out_of_scope_plan_on_aws(
+    aws, s3_only, signed, monkeypatch
+) -> None:
     """Defence in depth: a security-group plan made in moto mode cannot run on AWS."""
     import mscan.remediation.fixers._base as fbase
     import mscan.remediation.tag_guard as tag_guard
@@ -312,3 +323,74 @@ def test_star_star_check_reads_arn_from_list_policies() -> None:
         r.resource_id: r.status.value for r in registry.run_check(meta, ctx, "s")
     }
     assert results == {admin: "FAIL", scoped: "PASS"}  # no ERROR, no 'unknown'
+
+
+# --- security groups and EBS are now in the AWS scope --------------------------------
+
+
+@mock_aws
+def test_aws_security_group_planning_uses_the_remediator_session(
+    aws, signed, monkeypatch
+) -> None:
+    from mscan.remediation.planner import create_plan
+
+    _world()
+    scan = _scan()
+    finding = _finding(scan.scan_id, "ec2.sg_no_open_ssh", "mscan-demo-sc")
+    _start_remediator(monkeypatch)
+    signed.clear()
+    plan = create_plan(finding.id)
+    assert plan.fixer_id == "sg_revoke_open_admin_ports"
+    assert plan.diff["before"]["open_admin_rules"]
+    assert ("DescribeSecurityGroups", REMEDIATOR_KEY) in signed
+
+
+@mock_aws
+def test_aws_security_group_outside_the_demo_prefix_is_refused(
+    aws, signed, monkeypatch
+) -> None:
+    """The prefix rule still applies: a non-demo group is never changed."""
+    import mscan.remediation.executor as ex
+    from mscan.core.errors import SafetyError
+    from mscan.remediation.approvals import approve_plan
+    from mscan.remediation.planner import create_plan
+
+    ec2 = boto3.client("ec2", region_name="us-east-1")
+    gid = ec2.create_security_group(GroupName="prod-web", Description="x")["GroupId"]
+    ec2.authorize_security_group_ingress(
+        GroupId=gid,
+        IpPermissions=[
+            {
+                "IpProtocol": "tcp",
+                "FromPort": 22,
+                "ToPort": 22,
+                "IpRanges": [{"CidrIp": "0.0.0.0/0"}],
+            }
+        ],
+    )
+    monkeypatch.setattr(ex.settings, "allowed_resource_prefixes", "mscan-demo-")
+    scan = _scan()
+    finding = _finding(scan.scan_id, "ec2.sg_no_open_ssh", "prod-web")
+    _start_remediator(monkeypatch)
+    plan = create_plan(finding.id)
+    approve_plan(plan.id, "alice", "ok", impact_acknowledged=True)
+    with pytest.raises(SafetyError, match="allowed prefixes"):
+        ex.execute_plan(plan.id)
+    rules = ec2.describe_security_groups(GroupIds=[gid])["SecurityGroups"][0]
+    assert rules["IpPermissions"], "the open rule must still be there"
+
+
+@mock_aws
+def test_aws_ebs_planning_is_in_scope(aws, monkeypatch) -> None:
+    from mscan.core.orchestrator import run_scan
+    from mscan.remediation.planner import create_plan
+
+    scan = run_scan(services=["ec2"], regions=["us-east-1"])
+    finding = next(
+        f
+        for f in repo.get_findings(scan.scan_id, status="FAIL")
+        if f.check_id == "ec2.ebs_default_encryption"
+    )
+    _start_remediator(monkeypatch)
+    plan = create_plan(finding.id)
+    assert plan.fixer_id == "ebs_enable_default_encryption" and plan.risk_tier == 2

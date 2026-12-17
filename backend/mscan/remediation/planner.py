@@ -40,7 +40,7 @@ FIXER_TIERS: dict[str, int] = {
 }
 
 
-NOT_ENABLED_REASON = "Fixer not enabled in the initial AWS scope (S3 only)."
+NOT_ENABLED_REASON = "Fixer not enabled for real AWS (not in AWS_ENABLED_FIXERS)."
 
 
 def ensure_fixer_enabled(

@@ -16,6 +16,34 @@
         "s3:GetBucketPolicy"
       ],
       "Resource": "arn:aws:s3:::mscan-demo-*"
+    },
+    {
+      "Sid": "ReadSecurityGroups",
+      "Effect": "Allow",
+      "Action": ["ec2:DescribeSecurityGroups"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ChangeDemoSecurityGroupsOnly",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:RevokeSecurityGroupIngress",
+        "ec2:AuthorizeSecurityGroupIngress"
+      ],
+      "Resource": "arn:aws:ec2:*:283912199541:security-group/*",
+      "Condition": {
+        "StringLike": { "aws:ResourceTag/Name": "mscan-demo-*" }
+      }
+    },
+    {
+      "Sid": "EbsDefaultEncryptionAccountSetting",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:GetEbsEncryptionByDefault",
+        "ec2:EnableEbsEncryptionByDefault",
+        "ec2:DisableEbsEncryptionByDefault"
+      ],
+      "Resource": "*"
     }
   ]
 }

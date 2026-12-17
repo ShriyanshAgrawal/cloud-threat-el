@@ -46,9 +46,10 @@ database could rewrite the whole chain. The latest hash is not anchored anywhere
   can lock out administrators. The Terraform snippet shows the replacement rule.
 - The account-wide fixers (IAM password policy, EBS default encryption) cannot be scoped
   by name, and the executor refuses them unless the override flag is used.
-- On real AWS the remediator is limited to nine S3 actions on `mscan-demo-*` buckets; the
-  permission boundary explicitly denies everything else, so non-S3 fixers fail with
-  AccessDenied there. These limits are checked by a local policy evaluator in the tests,
+- On real AWS the remediator is limited to nine S3 actions on `mscan-demo-*` buckets,
+  ingress changes on security groups tagged `Name=mscan-demo-*`, and EBS default
+  encryption; the permission boundary explicitly denies everything else, and fixers outside
+  `AWS_ENABLED_FIXERS` are refused before any AWS call. These limits are checked by a local policy evaluator in the tests,
   not by live IAM.
 - The moto demo mode accepts only loopback endpoints and dummy credentials, so it cannot
   reach AWS by mistake.

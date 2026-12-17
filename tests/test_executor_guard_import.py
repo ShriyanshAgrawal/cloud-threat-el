@@ -30,13 +30,13 @@ def test_executor_uses_the_same_guard_as_the_planner() -> None:
 
 @pytest.mark.parametrize("action", ["execute", "rollback"])
 def test_executor_runs_the_guard_before_anything_else(monkeypatch, action) -> None:
-    """On AWS a non-S3 plan stops at the guard: no safety checks, no AWS calls."""
+    """On AWS an out-of-scope plan stops at the guard: no checks, no AWS calls."""
     import mscan.remediation.executor as ex
 
     monkeypatch.setattr(sess.settings, "demo_backend", "aws")
     plan = NS(
         id="p1",
-        fixer_id="sg_revoke_open_admin_ports",
+        fixer_id="rds_disable_public_access",
         snapshot_ref="x.json",
         finding_id="f1",
         risk_tier=2,
@@ -57,7 +57,7 @@ def test_executor_runs_the_guard_before_anything_else(monkeypatch, action) -> No
         monkeypatch.setattr(ex, name, must_not_run)
 
     run = ex.execute_plan if action == "execute" else ex.rollback_plan
-    with pytest.raises(FixerNotEnabledError, match="S3 only"):
+    with pytest.raises(FixerNotEnabledError, match="not enabled"):
         run("p1")
 
 
