@@ -130,3 +130,31 @@ def assert_not_ignored(finding: Any, stage: str, actor: str = "mscan") -> None:
         {"stage": stage, "resource_id": str(finding.resource_id), "reason": reason},
     )
     raise SafetyError(f"Resource '{finding.resource_id}' {reason}.")
+
+
+def live_security_group_name(finding: Any) -> str:
+    """The current GroupName of the finding's security group, read from AWS.
+
+    Uses the read-only scanner session. Fails closed: any read problem raises
+    SafetyError. Note that the EC2 console's "Name" column is the Name *tag*; the
+    GroupName is a separate value that cannot be changed after creation.
+    """
+    group_id = str(finding.resource_id)
+    region = finding.region if finding.region not in (None, "", "global") else None
+    try:
+        groups = get_client(
+            get_scanner_session(), "ec2", region or GLOBAL_REGION
+        ).describe_security_groups(GroupIds=[group_id])["SecurityGroups"]
+    except (ClientError, BotoCoreError) as exc:
+        code = (
+            exc.response.get("Error", {}).get("Code", "Unknown")
+            if isinstance(exc, ClientError)
+            else type(exc).__name__
+        )
+        raise SafetyError(
+            f"Cannot read the name of security group {group_id} ({code}); refusing."
+        ) from None
+    match = [g for g in groups if g.get("GroupId") == group_id]
+    if not match or not match[0].get("GroupName"):
+        raise SafetyError(f"Security group {group_id} was not found; refusing.")
+    return str(match[0]["GroupName"])

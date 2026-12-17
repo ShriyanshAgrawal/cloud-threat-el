@@ -33,7 +33,7 @@ from mscan.remediation.approvals import assert_approved
 from mscan.remediation.fixers import _base as fixer_base
 from mscan.remediation.planner import _load_fixer, ensure_fixer_enabled
 from mscan.remediation.snapshot import save_snapshot
-from mscan.remediation.tag_guard import assert_not_ignored
+from mscan.remediation.tag_guard import assert_not_ignored, live_security_group_name
 
 
 def _check_safety(plan: RemediationPlanRow, finding, force: bool = False) -> None:
@@ -83,6 +83,31 @@ def _check_safety(plan: RemediationPlanRow, finding, force: bool = False) -> Non
         raise SafetyError(
             f"Resource '{resource_id}' is tagged mscan:ignore=true "
             "and is excluded from remediation."
+        )
+
+
+SECURITY_GROUP_FIXERS = frozenset({"sg_revoke_open_admin_ports"})
+
+
+def _check_live_security_group_name(finding, force: bool) -> None:
+    """Validate the prefix against the GroupName AWS reports now for this GroupId.
+
+    The name stored at scan time is only a copy. If it differs from the live name,
+    the finding cannot be trusted and nothing is changed.
+    """
+    stored = (finding.evidence or {}).get("resource_name")
+    live = live_security_group_name(finding)
+    if stored != live:
+        raise SafetyError(
+            f"Security group {finding.resource_id} is named '{live}' in AWS, but the "
+            f"finding recorded '{stored}'. Rescan before remediating."
+        )
+    allowed = settings.allowed_prefixes
+    if not force and not any(live.startswith(p) for p in allowed):
+        raise SafetyError(
+            f"Security group {finding.resource_id} has GroupName '{live}', which does "
+            f"not match allowed prefixes {allowed}. The console 'Name' column is a "
+            "tag; the GroupName cannot be renamed."
         )
 
 
@@ -136,6 +161,8 @@ def execute_plan(
     _check_safety(plan, finding, force=force)
     # Live tag check. Applies even with force: the override covers the name prefix only.
     assert_not_ignored(finding, "execute", actor)
+    if plan.fixer_id in SECURITY_GROUP_FIXERS:
+        _check_live_security_group_name(finding, force)
     # Valid remediator credentials before anything is snapshotted or changed.
     _require_remediator_session(plan_id, "execute", actor)
 
