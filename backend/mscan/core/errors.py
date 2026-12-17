@@ -23,3 +23,7 @@ class RemediatorCredentialError(RemediationError):
 
 class MfaRequiredError(RemediatorCredentialError):
     """No valid remediator session: a (new) MFA code is needed."""
+
+
+class ScannerIdentityError(MscanError):
+    """The scanner session is not the read-only scanner identity."""

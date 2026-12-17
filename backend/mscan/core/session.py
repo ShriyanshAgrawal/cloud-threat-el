@@ -13,7 +13,11 @@ from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 from mscan.core.config import settings
-from mscan.core.errors import MfaRequiredError, RemediatorCredentialError
+from mscan.core.errors import (
+    MfaRequiredError,
+    RemediatorCredentialError,
+    ScannerIdentityError,
+)
 
 RETRY_CONFIG = Config(retries={"mode": "standard", "max_attempts": 5})
 
@@ -30,6 +34,11 @@ def _default_region(session: boto3.Session | None = None) -> str:
     )
 
 
+def _remediator_role_name() -> str:
+    arn = (settings.remediator_role_arn or "").strip()
+    return arn.rsplit("/", 1)[-1] if arn else "mscan-remediator"
+
+
 def _new_base_session() -> boto3.Session:
     """Create the configured source identity without exposing credentials."""
     if settings.demo_backend == "moto":
@@ -39,7 +48,60 @@ def _new_base_session() -> boto3.Session:
             aws_session_token="testing",
             region_name=_default_region(),
         )
-    return boto3.Session(profile_name=settings.aws_profile)
+    session = boto3.Session(profile_name=settings.aws_profile)
+    # Checked from the config file, before credentials are resolved, so botocore
+    # never assumes the remediator role (or prompts for MFA) on the scanner's behalf.
+    profile = session.profile_name
+    role_arn = (
+        session._session.full_config.get("profiles", {})
+        .get(profile, {})
+        .get("role_arn", "")
+    )
+    if role_arn and role_arn.rsplit("/", 1)[-1] == _remediator_role_name():
+        raise ScannerIdentityError(
+            f"AWS profile '{profile}' assumes the remediator role ({role_arn}). "
+            "AWS_PROFILE must be the read-only scanner user with its own access keys "
+            "(for example mscan-scanner without role_arn/mfa_serial)."
+        )
+    return session
+
+
+# Access key id -> caller ARN, so the identity is confirmed once per credential set.
+_scanner_identity: dict[str, str] = {}
+
+
+def _caller_arn(session: boto3.Session) -> str:
+    """GetCallerIdentity needs no IAM permission and changes nothing."""
+    return get_client(session, "sts").get_caller_identity()["Arn"]
+
+
+def _assert_scanner_identity(session: boto3.Session) -> None:
+    """Refuse to scan with the remediator role's credentials, whatever their source."""
+    creds = session.get_credentials()
+    if creds is None:
+        raise ScannerIdentityError(
+            "No AWS credentials for the scanner. Set AWS_PROFILE=mscan-scanner in .env."
+        )
+    key = creds.get_frozen_credentials().access_key
+    arn = _scanner_identity.get(key)
+    if arn is None:
+        try:
+            arn = _caller_arn(session)
+        except (ClientError, BotoCoreError) as exc:
+            raise ScannerIdentityError(
+                f"Could not confirm the scanner identity ({type(exc).__name__}). "
+                "Check AWS_PROFILE."
+            ) from None
+        _scanner_identity[key] = arn
+    if f":assumed-role/{_remediator_role_name()}/" in arn:
+        _scanner_identity.pop(key, None)
+        raise ScannerIdentityError(
+            f"Scanning refused: the scanner credentials belong to the remediator role "
+            f"({arn}). Likely cause: AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY/"
+            "AWS_SESSION_TOKEN are set in this terminal (for example from "
+            "'aws sts assume-role') and AWS_PROFILE is not set. Set "
+            "AWS_PROFILE=mscan-scanner in .env, or open a new terminal."
+        )
 
 
 def get_client(
@@ -77,8 +139,14 @@ def _strip_account_host(request: Any, **_: Any) -> None:
 
 
 def get_scanner_session() -> boto3.Session:
-    """Return the read-only scanner identity's boto3 session."""
-    return _new_base_session()
+    """Return the read-only scanner identity's boto3 session. Never needs MFA.
+
+    On AWS the identity is verified, so a scan can never run as the remediator.
+    """
+    session = _new_base_session()
+    if settings.demo_backend != "moto":
+        _assert_scanner_identity(session)
+    return session
 
 
 # ---------------------------------------------------------------------------
