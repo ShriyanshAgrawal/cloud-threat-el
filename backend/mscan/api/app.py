@@ -11,6 +11,12 @@ from flask import Blueprint, jsonify, request, send_file
 
 from mscan.core.errors import FixerNotEnabledError, RemediatorCredentialError
 
+# Load the remediation modules once, at startup. Imported lazily inside the routes,
+# a module first loaded after its files changed on disk would be mixed with older
+# copies already in memory (an ImportError for ensure_fixer_enabled was seen this way).
+from mscan.remediation import executor as _executor  # noqa: E402, F401
+from mscan.remediation import planner as _planner  # noqa: E402, F401
+
 bp = Blueprint("mscan", __name__, url_prefix="/api")
 
 
