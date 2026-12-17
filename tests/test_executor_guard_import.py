@@ -82,7 +82,7 @@ def test_api_loads_planner_and_executor_at_startup(tmp_path) -> None:
         [sys.executable, "-c", code],
         cwd=tmp_path,  # no .env here; nothing touches AWS or the real database
         env={
-            "PYTHONPATH": f"{ROOT}{';' if sys.platform == 'win32' else ':'}{ROOT / 'backend'}",
+            "PYTHONPATH": os.pathsep.join([str(ROOT), str(ROOT / "backend")]),
             "SYSTEMROOT": os.environ.get("SYSTEMROOT", ""),
             "DB_URL": f"sqlite:///{(tmp_path / 'x.db').as_posix()}",
         },
