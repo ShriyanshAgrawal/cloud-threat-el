@@ -456,7 +456,10 @@ def drift_events():
 def report_html(scan_id: str):
     from mscan.reports.builder import generate_report
 
-    path = generate_report(scan_id, fmt="html")
+    try:
+        path = generate_report(scan_id, fmt="html")
+    except LookupError as exc:
+        return jsonify({"error": str(exc), "status": "failed"}), 404
     from flask import send_file
 
     return send_file(path, mimetype="text/html")
@@ -466,7 +469,10 @@ def report_html(scan_id: str):
 def report_pdf(scan_id: str):
     from mscan.reports.builder import generate_report
 
-    path = generate_report(scan_id, fmt="pdf")
+    try:
+        path = generate_report(scan_id, fmt="pdf")
+    except LookupError as exc:
+        return jsonify({"error": str(exc), "status": "failed"}), 404
     from flask import send_file
 
     return send_file(path, mimetype="application/pdf")

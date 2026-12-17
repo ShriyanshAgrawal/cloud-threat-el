@@ -13,6 +13,8 @@ def generate_report(scan_id: str, fmt: str = "html") -> str:
     from mscan.scoring.posture import explain_score
 
     scan = get_scan(scan_id)
+    if scan is None:
+        raise LookupError(f"Scan {scan_id} not found")
     findings = get_findings(scan_id)
     score = explain_score(scan_id)
     fails = [f for f in findings if f.status == "FAIL"]
@@ -65,7 +67,9 @@ def generate_report(scan_id: str, fmt: str = "html") -> str:
             path = REPORT_DIR / f"scan_{scan_id}.html"
             path.write_text(html, encoding="utf-8")
 
-    return str(path)
+    # Absolute: Flask's send_file() would resolve a relative path against the app's
+    # root folder (backend/), not the working directory the file was written to.
+    return str(path.resolve())
 
 
 def _render_html(scan, fails, score, before_score) -> str:
